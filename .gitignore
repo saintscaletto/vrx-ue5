@@ -1,0 +1,35 @@
+# Unreal Engine generated / local-only directories
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/
+.vs/
+.vscode/
+.idea/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+
+# Raw Gazebo Fuel downloads (see Scripts/fetch_fuel_assets.sh)
+Content/VRX/RawAssets/
+
+# Generated content. These are rebuilt from the Gazebo Fuel assets by
+# Scripts/build_world.py and are far too large to keep in plain git
+# (~125 MB of imported textures). Keeping them out keeps the repository
+# small and makes the scene reproducible from code instead of from
+# hand-edited binary assets.
+Content/VRX/Environment/
+Content/VRX/Textures/
+Content/VRX/Maps/
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Python bytecode from engine-side scripts
+__pycache__/
+*.pyc
