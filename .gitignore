@@ -33,3 +33,4 @@ Thumbs.db
 # Python bytecode from engine-side scripts
 __pycache__/
 *.pyc
+Content/VRX/Materials/

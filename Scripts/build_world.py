@@ -55,7 +55,7 @@ def import_sydney_mesh():
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             asset = unreal.EditorAssetLibrary.load_asset(path)
             if isinstance(asset, unreal.StaticMesh):
-                if str(asset.get_name()) in SKIP_PARTS:
+                if str(asset.get_name()).startswith(SKIP_PREFIXES):
                     vrx.log("skipping part {}".format(asset.get_name()))
                     continue
                 meshes.append((path, asset))
@@ -87,7 +87,9 @@ TEXTURE_DIR = "/Game/VRX/Textures"
 # cut-outs. Imported through glTF they become opaque cards with black leaves, and
 # fixing that properly means rebuilding foliage from scratch. The trees are being
 # redone separately, so the imported ones are left out of the scene until then.
-SKIP_PARTS = {"TreeDiffuse1", "Tree1"}
+# Matched by prefix: the importer appends a numeric suffix when a name is taken
+# ("TreeDiffuse" -> "TreeDiffuse1"), so an exact-name set silently stops filtering.
+SKIP_PREFIXES = ("TreeDiffuse", "Tree")
 
 
 def import_textures():
@@ -189,7 +191,12 @@ def build():
         part.set_actor_location(unreal.Vector(0.0, 0.0, 20.0), False, False)
     vrx.log("sydney regatta parts: {}".format(len(meshes)))
 
-    wire_textures(import_textures())
+    textures = import_textures()
+    wire_textures(textures)
+    # A seabed is implemented but deliberately not placed yet. With a flat opaque floor
+    # under a single-layer water surface, the floor renders through the water and hides
+    # the waves, which is worse than having no floor at all. See docs/HANDOFF.md.
+    # vrx.make_seabed(actor_subsystem, vrx.make_seabed_material(textures))
 
     # --- sea and sky -----------------------------------------------------------
     ocean, zone = vrx.make_ocean(actor_subsystem)

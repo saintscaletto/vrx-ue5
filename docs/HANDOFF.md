@@ -48,6 +48,9 @@ Code must stay ROS 2 Jazzy compatible; local work happens on Lyrical.
 | Sky / lighting | Works | Sun, SkyAtmosphere, VolumetricCloud, HeightFog |
 | WGS84 georeferencing | Works (not yet cross-checked against QGC) | Origin actor set to -33.724223, 150.679736, EPSG:32756 |
 | Screenshot pipeline | Works | `-VRXShots` on the game process, 5 PNGs per run |
+| Exposure / tone mapping | Works | Manual EV100, `ExtendDefaultLuminanceRange`, tonemapper forced on for captures |
+| Spectral waves | Generated, not yet visible near-field | 48 components, Hs 120 cm, Tp 3.2 s, see 4.1b |
+| Course assets fetched | Works | 7 glTF models with embedded textures, see section 10 |
 
 Screenshots are in `docs/screenshots/`. They show the venue: water surface with
 waves, shoreline, terrain, sky. They are **not** a final visual benchmark — see
@@ -57,19 +60,38 @@ section 4.
 
 Ordered by how visible they are. None of these are hidden elsewhere.
 
-### 4.1 Scene is badly overexposed
-The whole image is washed out. Attempts so far, all insufficient or ineffective:
-- `r.DefaultFeature.AutoExposure=False` → renders at exposure 1.0, blown out.
-- `r.EyeAdaptation.ExposureOffset` → no effect while AutoExposure is False.
-- `AutoExposureBias` on the unbound PostProcessVolume → no visible effect.
-- Current state: AutoExposure=True (Histogram), PostProcessVolume min/max
-  brightness clamped to -1.0 / 1.5.
+### 4.1 FIXED: exposure / tonemapper
+The washed-out image was never an exposure problem. Scene captures were rendering
+with the tonemapper show-flag off, so `SCS_FinalColorLDR` had no valid output and
+frames came back either all-white or all-black depending on what the rest of the
+pipeline did. `AVRXCaptureRig` now enables `SetTonemapper(true)` and disables
+`SetEyeAdaptation(false)`, and exposure is manual EV100
+(`AutoExposureMethod = AEM_Manual`, `AutoExposureApplyPhysicalCameraExposure =
+false`, `r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange=True`).
+Sweep results on the aerial shot: EV100 8-15 all land at mean luminance ~0.26 with
+0% clipped pixels, i.e. the range now behaves like real stops instead of saturating.
+Current shot exposure is `AVRXShotRunner::ExposureBias = 12` EV.
 
-Likely the real fix is to work the exposure together with material brightness,
-or to move to a manual-exposure camera (`AutoExposureMethod=AEM_Manual` plus a
-sane EV100) **and** confirm it actually reaches the final image. Treat this as
-the first visual task. Diagnose with the magenta clear-colour trick described in
-section 6.4 — it tells you instantly whether a frame is empty or just bright.
+### 4.1b OPEN: water surface reads as a flat sheet
+This is now the main visual defect. What is verified:
+- 48 Gerstner components are generated with `Hs = 120 cm`, `Tp = 3.2 s`,
+  max height 168 cm (`VRXWaterLibrary::RebuildWaves` logs this).
+- Wave data reaches the renderer: distant water shows fine ripple; near water is
+  a dark, mirror-flat surface.
+- The ocean is a `WaterBodyOcean` with the spline resized to 1.5 km and centred on
+  the venue (`VENUE_CENTER` in `vrx_build_lib.py`); before that the venue had no
+  water at all because the body sat at the world origin.
+Hypotheses already ruled out: custom water material (same result with
+`VRX_CUSTOM_WATER=0`), material parameters, zone size (tried 200 m, 1.5 km, 6 km,
+20 km), wave regeneration (`RecomputeWaves` called both in the builder and in
+`AVRXGameMode::StartPlay`), and reflection captures (added, no change).
+Most likely remaining cause: the water-info texture / tessellation resolution at
+the viewing distance, so near-field normals are not resolved. Worth checking
+`AWaterZone::RenderTargetResolution`, local-only tessellation
+(`bEnableLocalOnlyTessellation`), and comparing against a stock UE water sample
+level as a reference.
+A `make_seabed()` exists but is deliberately not called: a flat opaque floor
+renders through the single-layer water and hides what ripple there is.
 
 ### 4.2 Trees removed from the scene on purpose
 The Gazebo venue draws trees as intersecting camera-facing quads with alpha
@@ -78,16 +100,20 @@ decided to redo foliage from scratch rather than patch it, so
 `SKIP_PARTS` in `Scripts/build_world.py` excludes `TreeDiffuse1`. Do not
 spend time on the imported trees.
 
-### 4.3 Course objects are missing
-`sydney_regatta.sdf` also includes docks (2022), marker buoys, round buoys,
-posts, an antenna, ground stations, and a projectile from Fuel. None of them are
-imported yet. The level is terrain + water only. Extend `MODELS` in
-`Scripts/fetch_fuel_assets.sh` and the spawner in `build_world.py`.
+### 4.3 Course objects: assets ready, not placed yet
+`Scripts/fetch_course_assets.sh` downloads and converts the buoys, posts, the
+antenna and the ground-station parts (see section 10). They are **not** in the
+level yet: `build_world.py` only spawns the terrain parts. Next step is a
+placement table keyed on the poses in `vrx_gz/worlds/sydney_regatta.sdf`.
+Note that 5 of the 9 Fuel "models" carry no geometry of their own: the marker
+buoy colours and the black round buoy reuse another model's mesh and only differ
+in `model.sdf` diffuse colour, so place the shared mesh and tint it.
 
-### 4.4 Water looks flat and too turquoise
-The Water plugin's default ocean material is tropical blue and the wave
-amplitude is not very readable at the current scale. Needs a material instance
-and a sea-state rework. Related to `UVRXOceanWaveGenerator` tuning.
+### 4.4 Water colour
+A coastal-water material instance (`M_VRX_OceanWater`) is generated with softer
+absorption than the stock deep-ocean values and applied by the builder. Colour is
+closer to a basin now, but it is still darker than the reference VRX renders; this
+should be revisited together with 4.1b, not separately.
 
 ### 4.5 Camera framing is not final
 Shot list lives in `Source/VRXUE5/Capture/VRXShotRunner.cpp::BuildShotList`.
@@ -99,10 +125,10 @@ ArduPilot, no weather controls, no JSON config loader.
 
 ## 5. Next steps, in the order I recommend
 
-1. **Fix exposure** (4.1) — the scene cannot be judged until it looks right.
-2. **Import the course objects** (4.3): docks, buoys, posts. This is mostly
-   mechanical: add Fuel models to the fetch script, extend the spawner to place
-   each at its SDF pose.
+1. **Fix the water surface** (4.1b) — highest visual impact and the only item that
+   blocks judging the scene. Start by comparing against a stock UE water level.
+2. **Place the course objects** (4.3): buoys, posts, antenna, ground station. The
+   assets are already converted; this is a placement table over the SDF poses.
 3. **Tune water** (4.4): ocean material instance, sea state, foam/wave scale.
 4. **WAM-V**: import `vrx_urdf/wamv_description` meshes, build the actor with
    collision and thruster transforms.
@@ -158,7 +184,14 @@ UnrealBuildTool cached the module's source list and silently did not compile a
 newly added file, producing a stale `.so`. When a source file is added:
 `rm -rf Intermediate Binaries` and rebuild.
 
-### 6.6 assimp must run from `meshes/`
+### 6.6a assimp does not embed textures unless asked
+`assimp export` writes `images[].uri` (paths relative to the model) by default, so the
+GLB silently depends on files Unreal cannot resolve and the model imports matte.
+`--embed-textures` packs them into `bufferViews`. `convert_meshes.sh` now passes it
+and fails the model if any image still has a `uri`. Verify with the JSON-chunk check
+in section 6.6.
+
+### 6.6b assimp must run from `meshes/`
 Collada stores texture paths relative to the model (`../materials/textures/...`).
 `assimp export` only embeds textures when the working directory is the model's
 `meshes/` folder. The symptom is a model that imports as flat white. Verify with:
@@ -210,7 +243,20 @@ exist in apt for 26.04 (only `ros-lyrical-*`), and `conda.anaconda.org` was
 unreachable — so ROS 2 Jazzy cannot be installed here. Plan ROS work for the
 target machine.
 
-### 6.12 Nanite is unavailable here
+### 6.12 The level is generated with `-nullrhi`
+`build_world.py` runs as a commandlet with `-nullrhi`, where there is no render
+device: `RecomputeWaves` uploads nothing and wave-related GPU data is never built.
+That is why `AVRXGameMode::StartPlay` rebuilds the waves for every `AWaterBody`.
+Any other render-dependent setup will need the same treatment.
+
+### 6.13 Water zone extent and centre
+`WaterBodyOcean`'s footprint comes from its **spline**, not from the `OceanExtents`
+property, and a freshly spawned one is a 200 m square at the world origin. The
+Sydney Regatta venue is around x = -53000 cm, so the first builds had the venue
+sitting next to the ocean rather than in it. The builder now resizes the spline and
+centres both the zone and the body on `VENUE_CENTER`.
+
+### 6.14 Nanite is unavailable here
 Log says `UseNanite(VULKAN_SM5) returned false`. Claims about the Nanite/Lumen
 look must be verified on the target machine with the RTX 5060 Ti.
 
@@ -261,3 +307,29 @@ commit it, install git-lfs first.
   `Scripts/vrx_build_lib.py` or `build_world.py` and rebuild.
 - Keep `masterprompt.md` in sync when an architectural decision changes
   (section 12 is the log of decisions).
+
+## 10. Course asset inventory (converted, not yet placed)
+
+Produced by `Scripts/fetch_course_assets.sh` into `~/sim_ws/assets_cache/gltf/`.
+Every file has exactly one embedded PNG and zero external image references.
+
+| glTF | Bytes | Notes |
+|---|---|---|
+| `mb_marker_buoy_red__mb_marker_buoy.glb` | 1.47 MB | shared mesh for the marker buoy colours |
+| `mb_round_buoy_orange__mb_round_buoy.glb` | 1.95 MB | shared mesh for both round buoys |
+| `post__post.glb` | 4.67 MB | three posts in the world |
+| `antenna__antenna.glb` | 0.63 MB | |
+| `tent__tent.glb` | 0.32 MB | part of ground_station |
+| `foldable_table__foldable_table.glb` | 0.52 MB | part of ground_station |
+| `foldable_chair__foldable_chair.glb` | 4.83 MB | part of ground_station |
+
+The three marker-buoy colour variants and the black round buoy have **no mesh of
+their own** in Fuel; they reference the red/orange mesh from `model.sdf` and only
+override the diffuse colour (`black 0 0 0`, `green 0.0627 0.4392 0.2588`,
+`white 1 1 1`). Place the shared mesh and tint it. `ground_station` is a pure
+`<include>` composition of tent + table + chair, so it has to be assembled from
+those three meshes at the pose in the world SDF.
+
+Poses for every one of these come straight from
+`vrx_gz/worlds/sydney_regatta.sdf` (Gazebo uses metres and ENU, Unreal uses
+centimetres, so multiply by 100).

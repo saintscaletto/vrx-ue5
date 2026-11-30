@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Camera/CameraComponent.h"
 #include "VRXShotRunner.generated.h"
 
 class AVRXCaptureRig;
@@ -62,6 +63,10 @@ public:
 	UPROPERTY()
 	int32 WarmUpFrames = 90;
 
+	/** Manual exposure in EV100. Lower is brighter. */
+	UPROPERTY()
+	float ExposureBias = 12.0f;
+
 	/** Frames rendered between shots. */
 	UPROPERTY()
 	int32 FramesPerShot = 8;
@@ -73,6 +78,12 @@ public:
 private:
 	void BuildShotList();
 	void ApplyShot(const FVRXShot& Shot);
+
+	/** Apply a manual EV100 exposure to both the capture rig and the view camera. */
+	void ApplyExposure(float EV100);
+
+	/** Log the water material instance parameters; diagnostic only. */
+	void DumpWaterParameters();
 	bool TryCollectShot(const FString& DestinationPath);
 
 	UPROPERTY(Transient)

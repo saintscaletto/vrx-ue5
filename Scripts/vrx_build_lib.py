@@ -4,6 +4,8 @@ Run from UnrealEditor with:
     UnrealEditor VRXUE5.uproject -run=pythonscript -script="Scripts/build_world.py"
 """
 
+import os
+
 import unreal
 
 MAP_DIR = "/Game/VRX/Maps"
@@ -56,14 +58,157 @@ def spawn(actor_subsystem, cls, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.
     return actor
 
 
-def make_ocean(actor_subsystem, extent_cm=200000.0, sea_state=None):
+WATER_MAT_DIR = "/Game/VRX/Materials"
+OCEAN_WATER_MATERIAL = "{}/M_VRX_OceanWater".format(WATER_MAT_DIR)
+
+
+def make_ocean_water_material(base_material):
+    """Derive a coastal-water material from the Water plugin's ocean material.
+
+    The stock ocean material is tuned for open-sea depth: its absorption
+    (10, 150, 350) turns anything deeper than a few metres navy blue. VRX's venue is a
+    shallow rowing basin, so absorption is relaxed and scattering raised a little, which
+    gives the green-blue of coastal water instead of deep-ocean navy.
+
+    Parameters are the documented Water plugin ones; units are per metre for absorption.
+    """
+    if base_material is None:
+        warn("no base water material; keeping the default")
+        return None
+
+    if unreal.EditorAssetLibrary.does_asset_exist(OCEAN_WATER_MATERIAL):
+        material = unreal.EditorAssetLibrary.load_asset(OCEAN_WATER_MATERIAL)
+    else:
+        material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            "M_VRX_OceanWater", WATER_MAT_DIR,
+            unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+
+    parent = base_material
+    if isinstance(base_material, unreal.MaterialInstanceConstant):
+        candidate = base_material.get_editor_property("parent")
+        if candidate is not None:
+            parent = candidate
+    unreal.MaterialEditingLibrary.set_material_instance_parent(material, parent)
+
+    library = unreal.MaterialEditingLibrary
+
+    def scalar(name, value):
+        library.set_material_instance_scalar_parameter_value(material, name, value)
+
+    def vector(name, value):
+        library.set_material_instance_vector_parameter_value(material, name, value)
+
+    # Absorption per metre. The stock ocean values (10, 150, 350) are for open sea where
+    # the water column is effectively infinite; the venue is a basin roughly 2 m deep,
+    # so absorption has to be gentle or the surface reads as black ink.
+    vector("Absorption", unreal.LinearColor(8.0, 12.0, 20.0, 2.0))
+    vector("Scattering", unreal.LinearColor(0.80, 0.90, 0.85, 0.45))
+
+    # Slightly rougher than glass, so the sun path breaks up instead of mirroring.
+    scalar("Water Roughness", 0.10)
+    scalar("Water Specular", 0.35)
+    # Refraction is meaningless without a seabed to refract at, and it darkens the surface.
+    scalar("Refraction", 1.05)
+
+    # A little more foam on the crests, and foam that survives at small wave scale.
+    scalar("Foam Opacity", 1.25)
+    scalar("Foam Distance", 600.0)
+    scalar("Foam Scale", 500.0)
+
+    library.update_material_instance(material)
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    log("ocean water material ready")
+    return material
+
+
+SEABED_MATERIAL = "{}/M_VRX_Seabed".format(WATER_MAT_DIR)
+
+
+def make_seabed_material(textures):
+    """Simple opaque material for the basin floor: damp sand under shallow water."""
+    texture = textures.get("Terrain.png") if textures else None
+
+    if unreal.EditorAssetLibrary.does_asset_exist(SEABED_MATERIAL):
+        material = unreal.EditorAssetLibrary.load_asset(SEABED_MATERIAL)
+    else:
+        material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            "M_VRX_Seabed", WATER_MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+
+    library = unreal.MaterialEditingLibrary
+    library.delete_all_material_expressions(material)
+
+    # Pale sand. This is what the water reads through, so it sets the hue and brightness
+    # of the whole basin: a dark floor makes even clear water look like black ink.
+    colour = library.create_material_expression(
+        material, unreal.MaterialExpressionVectorParameter, -600, 0)
+    colour.set_editor_property("parameter_name", "BaseColor")
+    colour.set_editor_property("default_value", unreal.LinearColor(0.62, 0.58, 0.46, 1.0))
+    library.connect_material_property(colour, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    roughness = library.create_material_expression(
+        material, unreal.MaterialExpressionScalarParameter, -600, 200)
+    roughness.set_editor_property("parameter_name", "Roughness")
+    roughness.set_editor_property("default_value", 0.85)
+    library.connect_material_property(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    if texture is not None:
+        # Texture as a subtle detail only: full multiply would darken the floor again.
+        tint = library.create_material_expression(
+            material, unreal.MaterialExpressionTextureSampleParameter2D, -600, -200)
+        tint.set_editor_property("parameter_name", "Detail")
+        tint.set_editor_property("texture", texture)
+        lerp = library.create_material_expression(
+            material, unreal.MaterialExpressionLinearInterpolate, -300, 0)
+        lerp.set_editor_property("const_alpha", 0.25)
+        library.connect_material_expressions(colour, "", lerp, "A")
+        library.connect_material_expressions(tint, "RGB", lerp, "B")
+        library.connect_material_property(lerp, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    library.recompile_material(material)
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    log("seabed material ready")
+    return material
+
+
+def make_seabed(actor_subsystem, material, extent_cm=200000.0, depth_cm=300.0):
+    """A flat basin floor under the ocean.
+
+    Without a floor the water column is infinite and the absorption term drives the
+    surface to black regardless of how it is tuned. A floor at a realistic basin depth
+    is what makes shallow water read as shallow.
+    """
+    if material is None:
+        return None
+
+    seabed = spawn(actor_subsystem, unreal.StaticMeshActor, label="VRX_Seabed")
+    component = seabed.get_component_by_class(unreal.StaticMeshComponent)
+    component.set_editor_property("static_mesh", unreal.load_asset("/Engine/BasicShapes/Plane.Plane"))
+    component.set_material(0, material)
+
+    # The plane primitive is a 100 cm square centred on its origin.
+    seabed.set_actor_location(unreal.Vector(0.0, 0.0, -depth_cm), False, False)
+    seabed.set_actor_scale3d(unreal.Vector(extent_cm / 100.0, extent_cm / 100.0, 1.0))
+
+    log("seabed placed at -{} cm".format(depth_cm))
+    return seabed
+
+
+# The Sydney Regatta venue sits far from the world origin: the docks, posts and ground
+# stations are around x = -53000 cm. A water body centred on the origin leaves the venue
+# itself dry, so the zone is centred on the venue instead.
+VENUE_CENTER = (-53000.0, 0.0, 0.0)
+
+
+def make_ocean(actor_subsystem, extent_cm=150000.0, sea_state=None, center=None):
     """Create a Water Zone plus an ocean surface driven by the VRX spectrum generator."""
     sea_state = sea_state or {}
 
-    zone = spawn(actor_subsystem, unreal.WaterZone, label="VRX_WaterZone")
+    center = center or VENUE_CENTER
+
+    zone = spawn(actor_subsystem, unreal.WaterZone, location=center, label="VRX_WaterZone")
     zone.set_editor_property("zone_extent", unreal.Vector2D(extent_cm, extent_cm))
 
-    ocean = spawn(actor_subsystem, unreal.WaterBodyOcean, label="VRX_Ocean")
+    ocean = spawn(actor_subsystem, unreal.WaterBodyOcean, location=center, label="VRX_Ocean")
     if ocean is None:
         error("could not spawn WaterBodyOcean")
         return None, zone
@@ -75,25 +220,63 @@ def make_ocean(actor_subsystem, extent_cm=200000.0, sea_state=None):
             "ocean_extents", unreal.Vector2D(extent_cm, extent_cm)
         )
 
+        # The ocean's actual footprint comes from its spline, not from OceanExtents:
+        # a default ocean is a 200 m square, which leaves the venue sitting on nothing.
+        spline = ocean_component.get_water_spline()
+        if spline:
+            half = extent_cm * 0.5
+            # Spline points are in world space, so they are offset by the same centre.
+            offset = unreal.Vector(center[0], center[1], 0.0)
+            corners = [
+                offset + unreal.Vector(half, -half, 0.0),
+                offset + unreal.Vector(half, half, 0.0),
+                offset + unreal.Vector(-half, half, 0.0),
+                offset + unreal.Vector(-half, -half, 0.0),
+            ]
+            for index, location in enumerate(corners):
+                spline.set_location_at_spline_point(
+                    index, location, unreal.SplineCoordinateSpace.WORLD, False)
+            spline.update_spline()
+            log("ocean spline resized to {} cm".format(extent_cm))
+
+        # Set VRX_CUSTOM_WATER=0 to keep the plugin's stock ocean material; useful for
+        # isolating whether a wave-rendering problem comes from the material or the level.
+        if os.environ.get("VRX_CUSTOM_WATER", "1") != "0":
+            water_material = make_ocean_water_material(
+                ocean_component.get_editor_property("water_material"))
+            if water_material is not None:
+                ocean_component.set_editor_property("water_material", water_material)
+
     waves = unreal.new_object(unreal.GerstnerWaterWaves, outer=ocean)
     generator = unreal.new_object(unreal.VRXOceanWaveGenerator, outer=waves)
 
     generator.set_editor_property(
         "significant_wave_height", float(sea_state.get("significant_wave_height_cm", 90.0))
     )
-    generator.set_editor_property("peak_period", float(sea_state.get("peak_period_s", 5.5)))
+    # A 5.5 s peak period gives ~47 m swell, which is invisible at the range the venue is
+    # viewed from. A 3.2 s wind sea gives ~16 m waves with visible chop on top.
+    generator.set_editor_property("peak_period", float(sea_state.get("peak_period_s", 3.2)))
     generator.set_editor_property(
         "wind_direction_deg", float(sea_state.get("wind_direction_deg", 35.0))
     )
     generator.set_editor_property(
         "directional_spread_deg", float(sea_state.get("directional_spread_deg", 40.0))
     )
-    generator.set_editor_property("num_waves", int(sea_state.get("num_waves", 32)))
-    generator.set_editor_property("chop", float(sea_state.get("chop", 0.85)))
+    generator.set_editor_property("num_waves", int(sea_state.get("num_waves", 48)))
+    generator.set_editor_property("chop", float(sea_state.get("chop", 0.95)))
+    generator.set_editor_property("min_frequency_ratio", 0.5)
+    generator.set_editor_property("max_frequency_ratio", 4.0)
     generator.set_editor_property("seed", int(sea_state.get("seed", 1337)))
 
     waves.set_editor_property("gerstner_wave_generator", generator)
-    ocean.set_editor_property("water_waves", waves)
+    # Use the setter: it registers the wave data on the water body. Assigning the raw
+    # property leaves the renderer's wave data unpopulated and the surface flat.
+    ocean.set_water_waves(waves)
+
+    # Assigning the generator after construction does not regenerate the wave list or the
+    # GPU wave buffer, so the surface would render flat. Recompute explicitly.
+    if ocean_component is not None:
+        unreal.VRXWaterLibrary.rebuild_waves(ocean_component)
 
     log("ocean created: Hs={} cm Tp={} s".format(
         generator.get_editor_property("significant_wave_height"),
@@ -133,6 +316,18 @@ def make_sky(actor_subsystem, sun_pitch=-32.0, sun_yaw=125.0, sun_intensity=10.0
         sky_component.set_editor_property("real_time_capture", True)
         sky_component.set_mobility(unreal.ComponentMobility.MOVABLE)
         sky_component.recapture_sky()
+
+    # Without a reflection capture the water has nothing to mirror: at grazing angles its
+    # Fresnel term is dominated by reflections, so it renders as a black slab even under
+    # a bright sky. A large sphere capture centred on the venue gives the surface a sky.
+    reflection = spawn(
+        actor_subsystem, unreal.SphereReflectionCapture, location=(0.0, 0.0, 5000.0),
+        label="VRX_ReflectionCapture")
+    reflection_component = reflection.get_component_by_class(unreal.SphereReflectionCaptureComponent)
+    if reflection_component:
+        # Only the influence radius is exposed here; the capture is taken from the
+        # component's location and scaled by that radius.
+        reflection_component.set_editor_property("influence_radius", 500000.0)
 
     clouds = spawn(actor_subsystem, unreal.VolumetricCloud, label="VRX_Clouds")
     fog = spawn(actor_subsystem, unreal.ExponentialHeightFog, label="VRX_Fog")

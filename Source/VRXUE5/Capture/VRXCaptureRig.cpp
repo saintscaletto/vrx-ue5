@@ -32,6 +32,10 @@ AVRXCaptureRig::AVRXCaptureRig()
 	CaptureComponent->ShowFlags.SetAtmosphere(true);
 	CaptureComponent->ShowFlags.SetFog(true);
 	CaptureComponent->ShowFlags.SetCloud(true);
+	// Without the tonemapper the LDR capture source has no valid output and the frame
+	// comes back black, even though every other show flag is enabled.
+	CaptureComponent->ShowFlags.SetTonemapper(true);
+	CaptureComponent->ShowFlags.SetEyeAdaptation(false);
 
 	SetExposureBias(ExposureBias);
 }
@@ -74,14 +78,16 @@ void AVRXCaptureRig::SetResolution(int32 InWidth, int32 InHeight)
 
 void AVRXCaptureRig::SetExposureBias(float InBias)
 {
-	// Scene captures have no auto-exposure history, so auto exposure either blows the
-	// frame out or leaves it black. A fixed exposure is both correct for a sensor and
-	// deterministic between runs.
+	// A scene capture has no eye-adaptation history, so adaptive exposure either blows
+	// the frame out or leaves it black. Manual exposure at a given EV100 is both correct
+	// for a simulated camera and deterministic between runs.
 	FPostProcessSettings& Settings = CaptureComponent->PostProcessSettings;
 	Settings.bOverride_AutoExposureMethod = true;
 	Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
 	Settings.bOverride_AutoExposureBias = true;
 	Settings.AutoExposureBias = InBias;
+	Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	Settings.AutoExposureApplyPhysicalCameraExposure = false;
 
 	ExposureBias = InBias;
 }
@@ -135,12 +141,19 @@ bool AVRXCaptureRig::CaptureToFile(const FString& FilePath)
 		if (Resource->ReadPixels(Pixels) && Pixels.Num() > 0)
 		{
 			int64 Sum = 0;
+			int32 Clipped = 0;
 			for (const FColor& Pixel : Pixels)
 			{
 				Sum += Pixel.R + Pixel.G + Pixel.B;
+				if (Pixel.R >= 250 && Pixel.G >= 250 && Pixel.B >= 250)
+				{
+					++Clipped;
+				}
 			}
 			const float Mean = static_cast<float>(Sum) / static_cast<float>(Pixels.Num() * 3);
-			UE_LOG(LogVRX, Log, TEXT("Frame mean luminance %.2f over %d pixels"), Mean, Pixels.Num());
+			const float ClippedFraction = static_cast<float>(Clipped) / static_cast<float>(Pixels.Num());
+			UE_LOG(LogVRX, Log, TEXT("Frame mean %.2f, clipped %.1f%% over %d pixels"),
+				Mean, ClippedFraction * 100.0f, Pixels.Num());
 		}
 	}
 

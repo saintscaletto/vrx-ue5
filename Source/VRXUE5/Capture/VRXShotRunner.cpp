@@ -7,12 +7,19 @@
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "WaterBodyActor.h"
+#include "WaterBodyComponent.h"
+#include "GerstnerWaterWaves.h"
+#include "Materials/MaterialInterface.h"
+#include "EngineUtils.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Engine/GameViewportClient.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -52,6 +59,74 @@ AVRXShotRunner::AVRXShotRunner()
 	PrimaryActorTick.bStartWithTickEnabled = true;
 
 	OutputDirectory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("VRX"));
+}
+
+void AVRXShotRunner::DumpWaterParameters()
+{
+	// The water material lives in the Water plugin's content, which is not reachable from
+	// a headless asset query, so its parameters are read from the running world instead.
+	for (TActorIterator<AWaterBody> It(GetWorld()); It; ++It)
+	{
+		UWaterBodyComponent* Component = It->GetWaterBodyComponent();
+		if (Component == nullptr)
+		{
+			continue;
+		}
+
+		UMaterialInstanceDynamic* WaterMID = Component->GetWaterMaterialInstance();
+		if (WaterMID == nullptr)
+		{
+			continue;
+		}
+
+		UE_LOG(LogVRX, Log, TEXT("Water body '%s' material %s"),
+			*It->GetActorLabel(), *WaterMID->GetName());
+
+		// Waves live on the water *actor*, not on the component, so a material swap or a
+		// regenerated level can silently drop them and leave a mirror-flat surface.
+		if (UWaterWavesBase* WavesBase = It->GetWaterWaves())
+		{
+			if (const UGerstnerWaterWaves* Gerstner = Cast<UGerstnerWaterWaves>(WavesBase->GetWaterWaves()))
+			{
+				UE_LOG(LogVRX, Log, TEXT("  gerstner waves: %d, max height %.1f cm"),
+					Gerstner->GetGerstnerWaves().Num(), Gerstner->GetMaxWaveHeight());
+			}
+			else
+			{
+				UE_LOG(LogVRX, Warning, TEXT("  waves are not gerstner: %s"), *WavesBase->GetName());
+			}
+		}
+		else
+		{
+			UE_LOG(LogVRX, Warning, TEXT("  no water waves assigned"));
+		}
+
+		TArray<FMaterialParameterInfo> Infos;
+		TArray<FGuid> Guids;
+
+		WaterMID->GetAllScalarParameterInfo(Infos, Guids);
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			float Value = 0.0f;
+			if (WaterMID->GetScalarParameterValue(Info, Value))
+			{
+				UE_LOG(LogVRX, Log, TEXT("  scalar %s = %.4f"), *Info.Name.ToString(), Value);
+			}
+		}
+
+		Infos.Reset();
+		Guids.Reset();
+		WaterMID->GetAllVectorParameterInfo(Infos, Guids);
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			FLinearColor Value = FLinearColor::Black;
+			if (WaterMID->GetVectorParameterValue(Info, Value))
+			{
+				UE_LOG(LogVRX, Log, TEXT("  vector %s = %.3f %.3f %.3f %.3f"),
+					*Info.Name.ToString(), Value.R, Value.G, Value.B, Value.A);
+			}
+		}
+	}
 }
 
 void AVRXShotRunner::BuildShotList()
@@ -98,6 +173,30 @@ void AVRXShotRunner::BuildShotList()
 		FVector(-70000.0, 40000.0, 3500.0),
 		FVector(-45000.0, -8000.0, 0.0),
 		60.0f);
+}
+
+void AVRXShotRunner::ApplyExposure(float EV100)
+{
+	ExposureBias = EV100;
+
+	if (ShotRig != nullptr)
+	{
+		ShotRig->SetExposureBias(EV100);
+	}
+
+	if (ShotCamera != nullptr)
+	{
+		if (UCameraComponent* CameraComponent = ShotCamera->GetCameraComponent())
+		{
+			FPostProcessSettings& Settings = CameraComponent->PostProcessSettings;
+			Settings.bOverride_AutoExposureMethod = true;
+			Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+			Settings.bOverride_AutoExposureBias = true;
+			Settings.AutoExposureBias = EV100;
+			Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+			Settings.AutoExposureApplyPhysicalCameraExposure = false;
+		}
+	}
 }
 
 void AVRXShotRunner::ApplyShot(const FVRXShot& Shot)
@@ -183,6 +282,36 @@ void AVRXShotRunner::Tick(float DeltaSeconds)
 
 		BuildShotList();
 
+		if (FParse::Param(FCommandLine::Get(), TEXT("VRXWaterParams")))
+		{
+			DumpWaterParameters();
+		}
+
+		// A water surface that renders as pure black means either the single-layer water
+		// shading is off or the surface is not being drawn at all. Logging the switch makes
+		// that distinction visible instead of guessed.
+		IConsoleVariable* SingleLayer = IConsoleManager::Get().FindConsoleVariable(
+			TEXT("r.Water.SingleLayer"));
+		UE_LOG(LogVRX, Log, TEXT("r.Water.SingleLayer = %d"), SingleLayer ? SingleLayer->GetInt() : -1);
+
+		// -VRXWaterMatTest replaces the water material with an opaque debug material. If the
+		// surface becomes visible, the geometry renders and the problem is the water
+		// material; if it stays black, the surface itself is not being drawn.
+		if (FParse::Param(FCommandLine::Get(), TEXT("VRXWaterMatTest")))
+		{
+			UMaterialInterface* DebugMaterial = LoadObject<UMaterialInterface>(
+				nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+			for (TActorIterator<AWaterBody> It(GetWorld()); It; ++It)
+			{
+				if (UWaterBodyComponent* Component = It->GetWaterBodyComponent())
+				{
+					Component->SetWaterMaterial(DebugMaterial);
+					UE_LOG(LogVRX, Log, TEXT("Water material overridden for test"));
+				}
+			}
+		}
+
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		ShotCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
@@ -246,7 +375,7 @@ void AVRXShotRunner::Tick(float DeltaSeconds)
 	// so a good fixed exposure can be chosen from evidence instead of guesswork.
 	if (FParse::Param(FCommandLine::Get(), TEXT("VRXExposureSweep")) && ShotRig != nullptr)
 	{
-		static const float Biases[] = { 6.0f, 9.0f, 11.0f, 13.0f, 15.0f, 17.0f };
+		static const float Biases[] = { 8.0f, 10.0f, 12.0f, 13.0f, 14.0f, 15.0f };
 		const int32 Count = UE_ARRAY_COUNT(Biases);
 
 		if (SweepIndex < Count)
@@ -258,8 +387,8 @@ void AVRXShotRunner::Tick(float DeltaSeconds)
 				ShotRig->SetActorLocation(Reference.Location);
 				ShotRig->LookAt(Reference.LookAt);
 				ShotRig->SetFieldOfView(Reference.FieldOfView);
-				ShotRig->SetExposureBias(Biases[SweepIndex]);
-				UE_LOG(LogVRX, Log, TEXT("Sweep bias %.1f"), Biases[SweepIndex]);
+				ApplyExposure(Biases[SweepIndex]);
+				UE_LOG(LogVRX, Log, TEXT("Sweep EV100 %.1f"), Biases[SweepIndex]);
 
 				bShotPositioned = true;
 				FramesToWait = FrameCounter + 8;
@@ -296,6 +425,7 @@ void AVRXShotRunner::Tick(float DeltaSeconds)
 			ShotRig->SetActorLocation(Shot.Location);
 			ShotRig->LookAt(Shot.LookAt);
 			ShotRig->SetFieldOfView(Shot.FieldOfView);
+			ApplyExposure(ExposureBias);
 
 			bShotPositioned = true;
 			FramesToWait = FrameCounter + FramesPerShot;

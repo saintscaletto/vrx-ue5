@@ -18,14 +18,17 @@ Early foundation work. What is implemented and verified today:
 
 - Unreal Engine 5.5 C++ project that builds on Linux.
 - Sydney Regatta terrain imported from Gazebo Fuel, textured, and placed in a level.
-- Unreal Water plugin ocean with spectral (JONSWAP / Pierson-Moskowitz) Gerstner waves.
+- Unreal Water plugin ocean with spectral (JONSWAP / Pierson-Moskowitz) Gerstner waves,
+  a coastal-water material instance, and manual EV100 camera exposure.
 - Procedural sky: sun, atmosphere, volumetric clouds, height fog, post-process grading.
 - WGS84 georeferencing for the Sydney Regatta origin.
 - Fully scripted scene construction: the level is generated from code, not hand-edited.
 - Headless screenshot pipeline used to review the scene.
 
 Not implemented yet: the WAM-V, Fossen 6-DOF dynamics, the sensors, rclUE/ROS 2
-bridges, ArduPilot SITL, and weather controls.
+bridges, ArduPilot SITL, and weather controls. Course objects (buoys, posts, ground
+station) are downloaded and converted but not yet placed, and the near-field water
+surface still renders too smooth — both are tracked in `docs/HANDOFF.md`.
 
 **Resuming work?** Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first: current state,
 known defects, the traps that cost time, and the recommended next steps.
@@ -129,10 +132,12 @@ Source/VRXUE5/
   VRXUE5.Build.cs            Module dependencies
   VRXGameMode.*              Session bootstrap; starts the screenshot runner with -VRXShots
   Water/VRXOceanWaveGenerator.*   Spectral JONSWAP / Pierson-Moskowitz Gerstner waves
+  Water/VRXWaterLibrary.*    Wave regeneration; UGerstnerWaterWaves does not expose it
   Capture/VRXCaptureRig.*    Offscreen render target capture; future camera sensor
   Capture/VRXShotRunner.*    Scripted reference-shot sequence
 Scripts/
   fetch_fuel_assets.sh       Download Gazebo Fuel models (resumable, parallel)
+  fetch_course_assets.sh     Download + convert buoys, posts, antenna, ground station
   convert_meshes.sh          Collada -> glTF via assimp, with textures
   build_world.py             Idempotent level builder
   vrx_build_lib.py           Scene building blocks: ocean, sky, post process, cameras
