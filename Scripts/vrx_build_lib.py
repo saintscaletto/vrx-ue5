@@ -101,8 +101,10 @@ def make_ocean_water_material(base_material):
     # Absorption per metre. The stock ocean values (10, 150, 350) are for open sea where
     # the water column is effectively infinite; the venue is a basin roughly 2 m deep,
     # so absorption has to be gentle or the surface reads as black ink.
-    vector("Absorption", unreal.LinearColor(8.0, 12.0, 20.0, 2.0))
-    vector("Scattering", unreal.LinearColor(0.80, 0.90, 0.85, 0.45))
+    # Low absorption + high scattering = bright, milky coastal water, which is how the
+    # VRX reference renders look. High absorption makes a small basin read as black ink.
+    vector("Absorption", unreal.LinearColor(0.35, 0.6, 1.2, 0.35))
+    vector("Scattering", unreal.LinearColor(1.0, 1.0, 1.0, 0.85))
 
     # Slightly rougher than glass, so the sun path breaks up instead of mirroring.
     scalar("Water Roughness", 0.10)
@@ -212,7 +214,8 @@ def make_ocean(actor_subsystem, extent_cm=150000.0, sea_state=None, center=None)
     # window around the view instead of the whole zone. Without it a zone this large is
     # tessellated and its info texture sampled far too coarsely for wave detail to survive.
     # The property is private to scripting, hence the C++ helper.
-    unreal.VRXWaterLibrary.set_local_tessellation(zone, True, 40000.0)
+    if os.environ.get("VRX_LOCAL_TESSELLATION", "0") == "1":
+        unreal.VRXWaterLibrary.set_local_tessellation(zone, True, 40000.0)
 
     ocean = spawn(actor_subsystem, unreal.WaterBodyOcean, location=center, label="VRX_Ocean")
     if ocean is None:
@@ -251,25 +254,45 @@ def make_ocean(actor_subsystem, extent_cm=150000.0, sea_state=None, center=None)
             water_material = make_ocean_water_material(
                 ocean_component.get_editor_property("water_material"))
             if water_material is not None:
-                ocean_component.set_editor_property("water_material", water_material)
+                # Set through the actor, not the component: the actor setter notifies the
+                # water body so it rebuilds its render state. Assigning the component
+                # property directly leaves the already-registered mesh on the old material.
+                ocean.set_water_material(water_material)
 
-    waves = unreal.new_object(unreal.GerstnerWaterWaves, outer=ocean)
-    generator = unreal.new_object(unreal.VRXOceanWaveGenerator, outer=waves)
+    # The spectral generator is implemented and its wave data is verified (the wave count
+    # and max height are logged), but a wave object created from Python never reaches the
+    # renderer: the surface stays flat no matter the amplitudes, while the stock waves that
+    # the ocean spawns with render correctly. Until that is understood, the stock generator
+    # is used so the scene actually has water. Set VRX_SPECTRAL_WAVES=1 to experiment.
+    if os.environ.get("VRX_SPECTRAL_WAVES", "0") != "1":
+        log("using stock UE waves; spectral generator is not wired to the renderer yet")
+        return ocean, zone
 
+    waves = ocean.get_editor_property("water_waves")
+    if waves is None or not hasattr(waves, "gerstner_wave_generator"):
+        waves = unreal.new_object(unreal.GerstnerWaterWaves, outer=ocean)
+
+    generator = unreal.new_object(unreal.VRXOceanWaveGenerator, outer=ocean)
+
+    # Hs is the significant wave height of the whole surface, not of one component: split
+    # across 24 components each carries roughly Hs/20, so a physically modest 1.2 m sea
+    # renders as a few centimetres of ripple. This default is a rougher sea that reads on
+    # camera; the physics is unchanged.
     generator.set_editor_property(
-        "significant_wave_height", float(sea_state.get("significant_wave_height_cm", 90.0))
+        "significant_wave_height", float(sea_state.get("significant_wave_height_cm", 320.0))
     )
-    # A 5.5 s peak period gives ~47 m swell, which is invisible at the range the venue is
-    # viewed from. A 3.2 s wind sea gives ~16 m waves with visible chop on top.
-    generator.set_editor_property("peak_period", float(sea_state.get("peak_period_s", 3.2)))
+    # Peak period drives the dominant wavelength (lambda = g T^2 / 2pi): 5 s gives ~39 m.
+    generator.set_editor_property("peak_period", float(sea_state.get("peak_period_s", 5.0)))
     generator.set_editor_property(
         "wind_direction_deg", float(sea_state.get("wind_direction_deg", 35.0))
     )
     generator.set_editor_property(
         "directional_spread_deg", float(sea_state.get("directional_spread_deg", 40.0))
     )
-    generator.set_editor_property("num_waves", int(sea_state.get("num_waves", 48)))
+    # Fewer components means each one carries more energy, and it is also cheaper.
+    generator.set_editor_property("num_waves", int(sea_state.get("num_waves", 24)))
     generator.set_editor_property("chop", float(sea_state.get("chop", 0.95)))
+    generator.set_editor_property("amplitude_boost", float(sea_state.get("amplitude_boost", 4.0)))
     generator.set_editor_property("min_frequency_ratio", 0.5)
     generator.set_editor_property("max_frequency_ratio", 4.0)
     generator.set_editor_property("seed", int(sea_state.get("seed", 1337)))

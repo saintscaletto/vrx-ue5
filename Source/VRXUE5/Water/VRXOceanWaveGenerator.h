@@ -71,6 +71,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spectrum", meta = (UIMin = 1.0, ClampMin = 1.0, ClampMax = 10.0))
 	float MaxFrequencyRatio = 3.0f;
 
+	/**
+	 * Visual amplification applied after the physical normalisation.
+	 *
+	 * A spectrally correct Hs = 3 m sea has components of a few tens of centimetres, which
+	 * is accurate and nearly invisible from a camera tens of metres above the water. This
+	 * factor scales the component amplitudes so the surface reads at venue scale, the same
+	 * way the stock UE generator ships waves far larger than any real sea. Keep it at 1 for
+	 * physically faithful forcing; the values used for a sensor image are the real ones.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spectrum", meta = (UIMin = 1.0, ClampMin = 1.0, ClampMax = 20.0))
+	float AmplitudeBoost = 4.0f;
+
 	/** Random seed, so a given sea state is reproducible between runs. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spectrum")
 	int32 Seed = 1337;

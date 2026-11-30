@@ -49,7 +49,7 @@ Code must stay ROS 2 Jazzy compatible; local work happens on Lyrical.
 | WGS84 georeferencing | Works (not yet cross-checked against QGC) | Origin actor set to -33.724223, 150.679736, EPSG:32756 |
 | Screenshot pipeline | Works | `-VRXShots` on the game process, 5 PNGs per run |
 | Exposure / tone mapping | Works | Manual EV100, `ExtendDefaultLuminanceRange`, tonemapper forced on for captures |
-| Spectral waves | Generated, not yet visible near-field | 48 components, Hs 120 cm, Tp 3.2 s, see 4.1b |
+| Waves | Works on a stock reference level; flat on the project level | Decisive experiment and the bisect plan are in 4.1b |
 | Course assets fetched | Works | 7 glTF models with embedded textures, see section 10 |
 
 Screenshots are in `docs/screenshots/`. They show the venue: water surface with
@@ -73,31 +73,42 @@ Sweep results on the aerial shot: EV100 8-15 all land at mean luminance ~0.26 wi
 Current shot exposure is `AVRXShotRunner::ExposureBias = 12` EV.
 
 ### 4.1b OPEN: water surface reads as a flat sheet
-This is now the main visual defect. What is verified:
-- 48 Gerstner components are generated with `Hs = 120 cm`, `Tp = 3.2 s`,
-  max height 168 cm (`VRXWaterLibrary::RebuildWaves` logs this).
-- Wave data reaches the renderer: distant water shows fine ripple; near water is
-  a dark, mirror-flat surface.
-- The ocean is a `WaterBodyOcean` with the spline resized to 1.5 km and centred on
-  the venue (`VENUE_CENTER` in `vrx_build_lib.py`); before that the venue had no
-  water at all because the body sat at the world origin.
-Hypotheses ruled out, each tried and observed:
-- custom water material (identical result with `VRX_CUSTOM_WATER=0`);
-- material parameters (absorption, scattering, roughness, refraction);
-- zone size 200 m / 1.5 km / 6 km / 20 km, zone centred on the venue;
-- wave regeneration in the builder and again at `StartPlay`;
-- reflection captures;
-- local-only tessellation, enabled through `VRXWaterLibrary::SetLocalTessellation`
-  (private property, reached by reflection) with a 400 m window — no change.
 
-So it is not tessellation resolution either. The next thing worth doing is the one
-thing not yet done: **compare against a stock UE 5.5 water level** (create a blank
-level in the editor, drop a `WaterBodyOcean`, play) and diff the settings. That
-isolates "this project's configuration" from "this machine's Vulkan driver" in one
-step. Note that `UseNanite(VULKAN_SM5)` is false here, so a driver-side difference
-is plausible and the check may have to happen on the target machine.
-A `make_seabed()` exists but is deliberately not called: a flat opaque floor
-renders through the single-layer water and hides what ripple there is.
+This is the one remaining visual blocker. **Read this before touching water.**
+
+The decisive experiment was run: a throwaway level was created with nothing but a
+sun, sky, `WaterZone` (5 km), a `WaterBodyOcean` spawned from Python and a camera
+at 6 m. That level renders **large, clearly visible waves**. So the engine, the
+Water plugin and the Vulkan driver on this machine are all fine.
+
+On the real level the surface is flat, and none of these change it:
+- stock waves vs `UVRXOceanWaveGenerator`, with amplitudes from Hs 1.2 m up to a
+  16.9 m max height — the flatness is identical, so it is not amplitude;
+- stock `Water_Material_Ocean` vs the generated ocean material instance — the image
+  is byte-identical, so **the material instance is not reaching the rendered
+  surface at all**, which also means water colour cannot be tuned this way yet;
+- `ocean.set_water_material()` (actor setter, notifies the body) vs assigning the
+  component property — no difference;
+- zone 200 m / 1.5 km / 6 km / 20 km, zone centred on the venue;
+- `RecomputeWaves` in the builder and again at `StartPlay`;
+- local-only tessellation via `VRXWaterLibrary::SetLocalTessellation` (private
+  property, reached by reflection) with a 400 m window;
+- reflection capture, sky light, exposure.
+
+The one structural difference left is that the reference level was built by
+spawning actors into an **empty** level, while `L_SydneyRegatta` is created by
+`build_world.py` which spawns the ocean into a level that already holds terrain,
+then mutates it. The recommended next step is therefore a bisect: start from the
+reference level and add, one at a time, the terrain, the spline resize, the zone
+centring and the material override, re-capturing after each. That will identify
+the step that kills the waves, and it is a bounded experiment rather than another
+round of hypothesis roulette.
+
+Useful diagnostics that already exist:
+- `-VRXWaterParams` logs the water material parameters, wave count and max height;
+- `-VRXWaterMatTest` swaps in an opaque debug material (the surface stays the same
+  colour, which is the evidence that the override is not applied);
+- `-VRXClearTest` fills the capture target with magenta to prove the export path.
 
 ### 4.2 Trees removed from the scene on purpose
 The Gazebo venue draws trees as intersecting camera-facing quads with alpha
@@ -115,11 +126,12 @@ Note that 5 of the 9 Fuel "models" carry no geometry of their own: the marker
 buoy colours and the black round buoy reuse another model's mesh and only differ
 in `model.sdf` diffuse colour, so place the shared mesh and tint it.
 
-### 4.4 Water colour
-A coastal-water material instance (`M_VRX_OceanWater`) is generated with softer
-absorption than the stock deep-ocean values and applied by the builder. Colour is
-closer to a basin now, but it is still darker than the reference VRX renders; this
-should be revisited together with 4.1b, not separately.
+### 4.4 Water colour: cannot be tuned yet
+The generated `M_VRX_OceanWater` has no observable effect — changing absorption by
+two orders of magnitude produces a byte-identical image, which means the override
+never reaches the surface. Do not spend time on colour values until 4.1b is solved;
+once the material actually applies, the parameters already in
+`make_ocean_water_material` are a reasonable starting point.
 
 ### 4.5 Camera framing is not final
 Shot list lives in `Source/VRXUE5/Capture/VRXShotRunner.cpp::BuildShotList`.

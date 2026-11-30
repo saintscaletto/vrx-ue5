@@ -142,7 +142,7 @@ void UVRXOceanWaveGenerator::GenerateGerstnerWaves_Implementation(TArray<FGerstn
 		}
 		const float DirectionRad = BaseDirectionRad + SpreadSample * SpreadRad;
 
-		const float AmplitudeM = Amplitudes[Index] * Normalisation;
+		const float AmplitudeM = Amplitudes[Index] * Normalisation * AmplitudeBoost;
 		const float WavelengthM = WavelengthFromFrequency(Frequency);
 
 		FGerstnerWave& Wave = OutWaves.AddDefaulted_GetRef();
