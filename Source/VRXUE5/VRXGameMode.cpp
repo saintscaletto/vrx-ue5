@@ -11,6 +11,12 @@
 #include "Misc/CommandLine.h"
 #include "VRXUE5.h"
 
+namespace
+{
+	/** Water body extent used for the venue, in centimetres. 1.5 km across. */
+	constexpr float OceanExtentCm = 150000.0f;
+}
+
 AVRXGameMode::AVRXGameMode()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -20,12 +26,16 @@ void AVRXGameMode::StartPlay()
 {
 	Super::StartPlay();
 
-	// The level is generated headless (-nullrhi), where the gerstner GPU wave buffer is
-	// never built: RecomputeWaves has nothing to upload to. Rebuild the waves once the game
-	// has a real render device, otherwise the water is a mirror-flat sheet.
+	// The level is generated headless (-nullrhi), where neither the gerstner GPU wave
+	// buffer nor the ocean mesh is rebuilt: the ocean keeps the 200 m mesh it was spawned
+	// with while its zone is kilometres wide, which is why water only showed up at the
+	// horizon. Both are repaired here, once a real render device exists.
 	for (TActorIterator<AWaterBody> It(GetWorld()); It; ++It)
 	{
-		UVRXWaterLibrary::RebuildWaves(It->GetWaterBodyComponent());
+		AWaterBody* WaterBody = *It;
+		UVRXWaterLibrary::ConfigureOcean(WaterBody, OceanExtentCm);
+		UVRXWaterLibrary::RebuildWaves(WaterBody->GetWaterBodyComponent());
+		UVRXWaterLibrary::LogWaterMesh(WaterBody);
 	}
 
 	// Reference screenshots are driven from the running game rather than from a

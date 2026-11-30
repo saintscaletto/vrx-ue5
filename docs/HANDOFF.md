@@ -51,6 +51,8 @@ Code must stay ROS 2 Jazzy compatible; local work happens on Lyrical.
 | Exposure / tone mapping | Works | Manual EV100, `ExtendDefaultLuminanceRange`, tonemapper forced on for captures |
 | Waves | Works on a stock reference level; flat on the project level | Decisive experiment and the bisect plan are in 4.1b |
 | Course assets fetched | Works | 7 glTF models with embedded textures, see section 10 |
+| Vegetation | Works (stylised) | ~3000 instanced conifers/broadleaf/scrub/rock, grounded by raycast |
+| Terrain collision | Works | `VRXMeshLibrary::EnableComplexCollision`; 4763/5000 scatter traces hit |
 
 Screenshots are in `docs/screenshots/`. They show the venue: water surface with
 waves, shoreline, terrain, sky. They are **not** a final visual benchmark — see
@@ -95,7 +97,13 @@ On the real level the surface is flat, and none of these change it:
   property, reached by reflection) with a 400 m window;
 - reflection capture, sky light, exposure.
 
-A bisect was then run: three throwaway levels built from the same skeleton as the
+**Fixed since:** `UVRXWaterLibrary::ConfigureOcean` now reconciles the ocean mesh with
+its water zone at `StartPlay` (the plugin serialises an ocean mesh from `OceanExtents`
+and warns when it no longer matches the zone; a headless build never rebuilds it, so
+the ocean kept the 200 m mesh it was spawned with). After that fix water covers the
+whole frame and wave ripple is visible across the surface, including near the camera.
+
+Historical detail, still useful if the symptom returns. A bisect was run: three throwaway levels built from the same skeleton as the
 working reference (sun, sky, zone + ocean at the venue centre), progressively
 adding (1) a 1.5 km zone extent, (2) a 1.5 km ocean spline, (3) the terrain mesh.
 Result: **none of them render water near the camera.** In all three, at most a thin
@@ -122,12 +130,32 @@ Useful diagnostics that already exist:
   colour, which is the evidence that the override is not applied);
 - `-VRXClearTest` fills the capture target with magenta to prove the export path.
 
-### 4.2 Trees removed from the scene on purpose
+### 4.2 FIXED: vegetation is procedural, imported trees are excluded
 The Gazebo venue draws trees as intersecting camera-facing quads with alpha
-cut-outs. Through glTF they arrive as opaque cards with black leaves. The PM
-decided to redo foliage from scratch rather than patch it, so
-`SKIP_PARTS` in `Scripts/build_world.py` excludes `TreeDiffuse1`. Do not
-spend time on the imported trees.
+cut-outs, which import as opaque cards. Per the PM's decision the ground is kept
+bare and the scene is vegetated from code instead.
+
+`AVRXVegetation` (`Source/VRXUE5/Vegetation/`) scatters conifers, broadleaf trees,
+scrub and rock across the venue with hierarchical instancing: ~3000 instances,
+five draw calls. Placement raycasts against the terrain, rejects points below the
+water line and on steep ground, and gives each instance a random yaw, scale and
+slight non-uniform squash. Species counts and size ranges are a table in
+`Scatter()`; the scatter rectangle is on the actor.
+
+**These are engine primitives (cone, sphere, cylinder), so the result is stylised,
+not photoreal.** That is the honest limit of generating vegetation without art
+assets. What is finished is the system: placement, collision-based grounding,
+materials and instancing. Swapping in authored meshes means replacing the mesh
+paths in `CreateLayer()` and nothing else.
+
+Two traps worth knowing:
+- HISM layers must be **Movable**. Instances added at runtime to a Static component
+  never enter the Lumen scene and render pure black.
+- Materials authored as new graphs inside a `-nullrhi` commandlet also render
+  black, because there is no render device to compile against. Vegetation
+  materials are therefore `MaterialInstanceConstant`s of the engine's
+  `BasicShapeMaterial`, whose shader is already compiled, tinted via its `Color`
+  parameter.
 
 ### 4.3 Course objects: assets ready, not placed yet
 `Scripts/fetch_course_assets.sh` downloads and converts the buoys, posts, the
@@ -137,6 +165,13 @@ placement table keyed on the poses in `vrx_gz/worlds/sydney_regatta.sdf`.
 Note that 5 of the 9 Fuel "models" carry no geometry of their own: the marker
 buoy colours and the black round buoy reuse another model's mesh and only differ
 in `model.sdf` diffuse colour, so place the shared mesh and tint it.
+
+### 4.3b Weather: not implemented
+There is a single hard-wired atmosphere: sun angle, sky atmosphere, volumetric
+clouds, height fog and a grading volume, all set once in
+`Scripts/vrx_build_lib.py::make_sky`. There is no preset switching, no time of day,
+no rain, snow or cloud-coverage control, and nothing is driven from JSON yet. This
+is Stage 5 of `masterprompt.md`; nothing exists beyond the static sky.
 
 ### 4.4 Water colour: cannot be tuned yet
 The generated `M_VRX_OceanWater` has no observable effect — changing absorption by

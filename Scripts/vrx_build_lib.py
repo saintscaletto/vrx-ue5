@@ -145,7 +145,7 @@ def make_seabed_material(textures):
         material, unreal.MaterialExpressionVectorParameter, -600, 0)
     colour.set_editor_property("parameter_name", "BaseColor")
     colour.set_editor_property("default_value", unreal.LinearColor(0.62, 0.58, 0.46, 1.0))
-    library.connect_material_property(colour, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    library.connect_material_property(colour, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
 
     roughness = library.create_material_expression(
         material, unreal.MaterialExpressionScalarParameter, -600, 200)
@@ -397,6 +397,111 @@ def make_post_process(actor_subsystem, exposure_bias=-2.0):
 
     volume.set_editor_property("settings", settings)
     return volume
+
+
+# Colours are linear and deliberately mid-tone: the first pass used values around 0.05,
+# which is physically plausible for foliage but reads as black once tone-mapped.
+# Linear colours. Foliage is deliberately desaturated and mid-to-dark: the first pass used
+# a saturated green that read as plastic toy trees.
+VEG_MATERIALS = {
+    "bark": ("M_VRX_Bark", (0.115, 0.075, 0.045, 1.0), 0.90, False),
+    "leaf": ("M_VRX_Leaf", (0.075, 0.155, 0.055, 1.0), 0.75, True),
+    "scrub": ("M_VRX_Scrub", (0.105, 0.155, 0.065, 1.0), 0.80, True),
+    "rock": ("M_VRX_Rock", (0.230, 0.215, 0.195, 1.0), 0.92, False),
+}
+
+
+def make_flat_material(name, colour, roughness, two_sided):
+    """A tinted material instance for vegetation.
+
+    Built as a MaterialInstanceConstant of the engine's BasicShapeMaterial rather than as
+    a new material graph. A graph authored inside a -nullrhi commandlet has no render
+    device to compile against, and it renders black at runtime; reusing an engine parent
+    sidesteps shader compilation entirely and is exactly what a placeholder vegetation
+    material needs. two_sided is accepted for signature parity with real materials and is
+    not applicable to the shared parent.
+    """
+    path = "{}/{}".format(WATER_MAT_DIR, name)
+    parent = unreal.load_asset("/Engine/BasicShapes/BasicShapeMaterial")
+    if parent is None:
+        warn("BasicShapeMaterial missing; cannot create {}".format(name))
+        return None
+
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        material = unreal.EditorAssetLibrary.load_asset(path)
+        # A previous version of this helper authored a full Material graph here; an
+        # instance cannot be reparented over it, so the stale asset is replaced.
+        if not isinstance(material, unreal.MaterialInstanceConstant):
+            unreal.EditorAssetLibrary.delete_asset(path)
+            material = None
+    else:
+        material = None
+
+    if material is None:
+        material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            name, WATER_MAT_DIR, unreal.MaterialInstanceConstant,
+            unreal.MaterialInstanceConstantFactoryNew())
+
+    library = unreal.MaterialEditingLibrary
+    library.set_material_instance_parent(material, parent)
+    library.set_material_instance_vector_parameter_value(
+        material, "Color", unreal.LinearColor(*colour))
+    library.set_material_instance_scalar_parameter_value(
+        material, "Roughness", roughness)
+    library.update_material_instance(material)
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    return material
+
+
+def make_vegetation_materials():
+    materials = {}
+    for key, (name, colour, roughness, two_sided) in VEG_MATERIALS.items():
+        materials[key] = make_flat_material(name, colour, roughness, two_sided)
+    log("vegetation materials ready: {}".format(len(materials)))
+    return materials
+
+
+VEGETATION_CLASS_PATH = "/Script/VRXUE5.VRXVegetation"
+
+
+def make_vegetation(actor_subsystem, materials):
+    """Spawn the procedural vegetation actor and give each layer its material."""
+    vegetation_class = unreal.load_class(None, VEGETATION_CLASS_PATH)
+    if vegetation_class is None:
+        warn("VRXVegetation class not found; skipping vegetation")
+        return None
+
+    vegetation = spawn(actor_subsystem, vegetation_class, label="VRX_Vegetation")
+
+    debug_path = os.environ.get("VRX_VEG_DEBUG_MATERIAL")
+    if debug_path:
+        # Diagnostic: an engine material that is known to light correctly. If the
+        # vegetation is still black with this, the problem is not our material.
+        debug = unreal.load_asset(debug_path)
+        for component_name in ("ConiferComponent", "BroadleafComponent", "TrunkComponent",
+                               "ScrubComponent", "RockComponent"):
+            component = vegetation.get_editor_property(component_name)
+            if component is not None:
+                for index in range(component.get_num_materials()):
+                    component.set_material(index, debug)
+        log("vegetation uses the debug material {}".format(debug_path))
+        return vegetation
+
+    for component_name, material_key in (
+        ("ConiferComponent", "leaf"),
+        ("BroadleafComponent", "leaf"),
+        ("TrunkComponent", "bark"),
+        ("ScrubComponent", "scrub"),
+        ("RockComponent", "rock"),
+    ):
+        component = vegetation.get_editor_property(component_name)
+        if component is None:
+            continue
+        for index in range(component.get_num_materials()):
+            component.set_material(index, materials[material_key])
+
+    log("vegetation actor placed")
+    return vegetation
 
 
 def make_camera(actor_subsystem, location, look_at, fov=55.0, label="VRX_Camera"):

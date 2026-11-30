@@ -183,6 +183,10 @@ def build():
     # --- environment -----------------------------------------------------------
     meshes = import_sydney_mesh()
     for path, mesh in meshes:
+        # glTF meshes import without a body setup, so raycasts against the ground would
+        # miss and nothing could be planted on it.
+        if hasattr(unreal, "VRXMeshLibrary"):
+            unreal.VRXMeshLibrary.enable_complex_collision(mesh)
         part = vrx.spawn(actor_subsystem, unreal.StaticMeshActor,
                          label="VRX_" + mesh.get_name())
         part_component = part.get_component_by_class(unreal.StaticMeshComponent)
@@ -197,6 +201,8 @@ def build():
     # under a single-layer water surface, the floor renders through the water and hides
     # the waves, which is worse than having no floor at all. See docs/HANDOFF.md.
     # vrx.make_seabed(actor_subsystem, vrx.make_seabed_material(textures))
+
+    vrx.make_vegetation(actor_subsystem, vrx.make_vegetation_materials())
 
     # --- sea and sky -----------------------------------------------------------
     ocean, zone = vrx.make_ocean(actor_subsystem)

@@ -20,7 +20,10 @@ Early foundation work. What is implemented and verified today:
 - Sydney Regatta terrain imported from Gazebo Fuel, textured, and placed in a level.
 - Unreal Water plugin ocean with spectral (JONSWAP / Pierson-Moskowitz) Gerstner waves,
   a coastal-water material instance, and manual EV100 camera exposure.
+- Procedural vegetation: ~3000 instanced conifers, broadleaf trees, scrub and rock,
+  grounded by raycast against the terrain. Engine primitives for now, so stylised.
 - Procedural sky: sun, atmosphere, volumetric clouds, height fog, post-process grading.
+  A single fixed atmosphere — weather presets are not implemented yet.
 - WGS84 georeferencing for the Sydney Regatta origin.
 - Fully scripted scene construction: the level is generated from code, not hand-edited.
 - Headless screenshot pipeline used to review the scene.
@@ -132,7 +135,9 @@ Source/VRXUE5/
   VRXUE5.Build.cs            Module dependencies
   VRXGameMode.*              Session bootstrap; starts the screenshot runner with -VRXShots
   Water/VRXOceanWaveGenerator.*   Spectral JONSWAP / Pierson-Moskowitz Gerstner waves
-  Water/VRXWaterLibrary.*    Wave regeneration; UGerstnerWaterWaves does not expose it
+  Water/VRXWaterLibrary.*    Wave regeneration and ocean/zone extent reconciliation
+  Common/VRXMeshLibrary.*    Complex collision for imported meshes (glTF has none)
+  Vegetation/VRXVegetation.* Instanced conifers/broadleaf/scrub/rock, scatter by raycast
   Capture/VRXCaptureRig.*    Offscreen render target capture; future camera sensor
   Capture/VRXShotRunner.*    Scripted reference-shot sequence
 Scripts/

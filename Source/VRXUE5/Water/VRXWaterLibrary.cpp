@@ -3,9 +3,12 @@
 #include "Water/VRXWaterLibrary.h"
 
 #include "GerstnerWaterWaves.h"
+#include "WaterBodyActor.h"
 #include "WaterBodyComponent.h"
 #include "WaterWaves.h"
 #include "WaterZoneActor.h"
+#include "WaterBodyOceanComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "VRXUE5.h"
 
 namespace
@@ -84,4 +87,72 @@ bool UVRXWaterLibrary::SetLocalTessellation(AWaterZone* WaterZone, bool bEnabled
 	UE_LOG(LogVRX, Log, TEXT("Local tessellation %s, extent %.0f cm"),
 		bEnabled ? TEXT("on") : TEXT("off"), ExtentCm);
 	return true;
+}
+
+bool UVRXWaterLibrary::ConfigureOcean(AWaterBody* WaterBody, float ExtentCm)
+{
+	if (WaterBody == nullptr)
+	{
+		return false;
+	}
+
+	UWaterBodyComponent* Component = WaterBody->GetWaterBodyComponent();
+	if (Component == nullptr)
+	{
+		return false;
+	}
+
+	AWaterZone* Zone = Component->GetWaterZone();
+	if (Zone == nullptr)
+	{
+		UE_LOG(LogVRX, Warning, TEXT("ConfigureOcean: water body has no zone"));
+		return false;
+	}
+
+	const FVector2D Extent(ExtentCm, ExtentCm);
+
+	Zone->SetZoneExtent(Extent);
+	Component->SetWaterZoneOverride(Zone);
+
+	if (UWaterBodyOceanComponent* Ocean = Cast<UWaterBodyOceanComponent>(Component))
+	{
+		Ocean->SetOceanExtent(Extent);
+	}
+
+	// Rebuild now that a render device exists.
+	Component->UpdateWaterBodyRenderData();
+
+	UE_LOG(LogVRX, Log, TEXT("ConfigureOcean: extent %.0f cm applied"), ExtentCm);
+	return true;
+}
+
+void UVRXWaterLibrary::LogWaterMesh(AWaterBody* WaterBody)
+{
+	if (WaterBody == nullptr)
+	{
+		return;
+	}
+
+	UWaterBodyComponent* Component = WaterBody->GetWaterBodyComponent();
+	if (Component == nullptr)
+	{
+		return;
+	}
+
+	FVector Origin, Bounds;
+	WaterBody->GetActorBounds(/*bOnlyCollidingComponents*/ false, Origin, Bounds);
+
+	UE_LOG(LogVRX, Log, TEXT("Water body bounds: origin %s, extent %s"),
+		*Origin.ToString(), *Bounds.ToString());
+
+	if (const AWaterZone* Zone = Component->GetWaterZone())
+	{
+		const FVector2D ZoneExtent = Zone->GetZoneExtent();
+		UE_LOG(LogVRX, Log, TEXT("  zone extent: %.1f x %.1f at %s"),
+			ZoneExtent.X, ZoneExtent.Y, *Zone->GetActorLocation().ToString());
+	}
+	else
+	{
+		UE_LOG(LogVRX, Warning, TEXT("  water body is not assigned to any zone"));
+	}
 }

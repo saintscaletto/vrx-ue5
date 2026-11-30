@@ -45,4 +45,21 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "VRX|Water")
 	static bool SetLocalTessellation(AWaterZone* WaterZone, bool bEnabled, float ExtentCm);
+
+	/**
+	 * Make a water body's geometry agree with the zone it lives in.
+	 *
+	 * AWaterBodyOcean serialises a mesh built from OceanExtents, and the plugin itself
+	 * warns when that mesh no longer matches the WaterZone ("has a serialized mesh which
+	 * does not match the WaterZone it belongs to"). Content generated headless never
+	 * rebuilds it, so the ocean keeps the 200 m mesh it was spawned with while the zone is
+	 * kilometres wide -- which is exactly the symptom of water appearing only at distance.
+	 * This sets both extents and forces the render data to rebuild with a live renderer.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "VRX|Water")
+	static bool ConfigureOcean(AWaterBody* WaterBody, float ExtentCm);
+
+	/** Diagnostic: log the water body's mesh bounds so extent mismatches are visible. */
+	UFUNCTION(BlueprintCallable, Category = "VRX|Water")
+	static void LogWaterMesh(AWaterBody* WaterBody);
 };
