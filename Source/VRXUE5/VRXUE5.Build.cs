@@ -21,7 +21,9 @@ public class VRXUE5 : ModuleRules
 			"Water",
 			"GeoReferencing",
 			"RenderCore",
-			"RHI"
+			"RHI",
+			"Json",
+			"JsonUtilities"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

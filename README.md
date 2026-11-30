@@ -18,20 +18,23 @@ Early foundation work. What is implemented and verified today:
 
 - Unreal Engine 5.5 C++ project that builds on Linux.
 - Sydney Regatta terrain imported from Gazebo Fuel, textured, and placed in a level.
+- Course objects placed at their Gazebo poses: 6 buoys, 3 mooring posts, the antenna
+  mast and 3 ground stations (28 actors total).
 - Unreal Water plugin ocean with spectral (JONSWAP / Pierson-Moskowitz) Gerstner waves,
   a coastal-water material instance, and manual EV100 camera exposure.
 - Procedural vegetation: ~3000 instanced conifers, broadleaf trees, scrub and rock,
   grounded by raycast against the terrain. Engine primitives for now, so stylised.
 - Procedural sky: sun, atmosphere, volumetric clouds, height fog, post-process grading.
-  A single fixed atmosphere — weather presets are not implemented yet.
+- Named weather presets loaded from JSON: fair, sunset, overcast, storm, fog, night.
+  Select with `-VRXWeather=<name>`. Precipitation is not implemented (no assets yet).
 - WGS84 georeferencing for the Sydney Regatta origin.
 - Fully scripted scene construction: the level is generated from code, not hand-edited.
 - Headless screenshot pipeline used to review the scene.
 
 Not implemented yet: the WAM-V, Fossen 6-DOF dynamics, the sensors, rclUE/ROS 2
-bridges, ArduPilot SITL, and weather controls. Course objects (buoys, posts, ground
-station) are downloaded and converted but not yet placed, and the near-field water
-surface still renders too smooth — both are tracked in `docs/HANDOFF.md`.
+bridges and ArduPilot SITL. Precipitation is not implemented either, and the
+near-field water surface still renders too smooth; both are tracked in
+`docs/HANDOFF.md`.
 
 **Resuming work?** Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first: current state,
 known defects, the traps that cost time, and the recommended next steps.
@@ -126,6 +129,33 @@ renders correctly while the game ticks:
 Output goes to `Saved/Screenshots/VRX/`. The shot list, resolution, and warm-up
 are defined in `Source/VRXUE5/Capture/VRXShotRunner.cpp`.
 
+## Weather
+
+Presets live in `Config/WeatherPresets.json` and are read at startup, so the weather
+can be changed without recompiling:
+
+```bash
+"$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$PWD/VRXUE5.uproject" \
+    /Game/VRX/Maps/L_SydneyRegatta -game -VRXWeather=storm
+```
+
+| Preset | Looks like |
+|---|---|
+| `fair` | Clear coastal afternoon, light cumulus |
+| `sunset` | Low warm sun, longer shadows |
+| `overcast` | Solid cloud, flat shadowless light |
+| `storm` | Dark storm cells, strong wind, heavy sea state |
+| `fog` | Thick haze, calm water |
+| `night` | Sun below the horizon, ambient-only lighting |
+
+A preset sets sun elevation/azimuth/intensity/colour temperature, sky light, an
+ambient fill light, fog density and falloff, cloud coverage and storminess, and wind
+speed and direction. The sea state in the preset (significant wave height, peak
+period) is carried for the vessel to read, but does not drive the water surface yet.
+
+`Scripts/image_stats.py <png>` prints mean luminance and clipping for a screenshot,
+which is how the presets were balanced; use it instead of judging by eye.
+
 ## Project layout
 
 ```
@@ -138,11 +168,14 @@ Source/VRXUE5/
   Water/VRXWaterLibrary.*    Wave regeneration and ocean/zone extent reconciliation
   Common/VRXMeshLibrary.*    Complex collision for imported meshes (glTF has none)
   Vegetation/VRXVegetation.* Instanced conifers/broadleaf/scrub/rock, scatter by raycast
+  Weather/VRXWeatherSystem.* JSON weather presets; sun, sky, fog, clouds, wind
   Capture/VRXCaptureRig.*    Offscreen render target capture; future camera sensor
   Capture/VRXShotRunner.*    Scripted reference-shot sequence
 Scripts/
   fetch_fuel_assets.sh       Download Gazebo Fuel models (resumable, parallel)
   fetch_course_assets.sh     Download + convert buoys, posts, antenna, ground station
+  course_objects.py          Import and place the course objects at their SDF poses
+  image_stats.py             Mean luminance / clipping for a screenshot (preset tuning)
   convert_meshes.sh          Collada -> glTF via assimp, with textures
   build_world.py             Idempotent level builder
   vrx_build_lib.py           Scene building blocks: ocean, sky, post process, cameras

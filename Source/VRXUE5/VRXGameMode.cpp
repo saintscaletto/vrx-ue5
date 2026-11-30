@@ -5,6 +5,7 @@
 #include "Capture/VRXShotRunner.h"
 #include "EngineUtils.h"
 #include "Water/VRXWaterLibrary.h"
+#include "Weather/VRXWeatherSystem.h"
 #include "WaterBodyActor.h"
 #include "WaterBodyComponent.h"
 #include "Engine/World.h"
@@ -36,6 +37,23 @@ void AVRXGameMode::StartPlay()
 		UVRXWaterLibrary::ConfigureOcean(WaterBody, OceanExtentCm);
 		UVRXWaterLibrary::RebuildWaves(WaterBody->GetWaterBodyComponent());
 		UVRXWaterLibrary::LogWaterMesh(WaterBody);
+	}
+
+	// The weather system is spawned here rather than baked into the level so that a preset
+	// can be chosen per run (-VRXWeather=storm) and the level stays purely geometric.
+	bool bHasWeather = false;
+	for (TActorIterator<AVRXWeatherSystem> It(GetWorld()); It; ++It)
+	{
+		bHasWeather = true;
+		break;
+	}
+
+	if (!bHasWeather)
+	{
+		FActorSpawnParameters WeatherParams;
+		WeatherParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		GetWorld()->SpawnActor<AVRXWeatherSystem>(AVRXWeatherSystem::StaticClass(),
+			FTransform::Identity, WeatherParams);
 	}
 
 	// Reference screenshots are driven from the running game rather than from a

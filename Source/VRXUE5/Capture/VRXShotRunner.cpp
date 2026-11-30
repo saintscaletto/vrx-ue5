@@ -170,6 +170,19 @@ void AVRXShotRunner::BuildShotList()
 		FVector(-50000.0, -8000.0, 80.0),
 		65.0f);
 
+	// The competition buoys: a row of six at x = -528 m, y = 186..191 m, which is where
+	// the source world puts them. Shot from the west so the row reads side-on.
+	AddShot(TEXT("06_course_buoys"),
+		FVector(-56800.0, 18850.0, 320.0),
+		FVector(-52800.0, 18850.0, 60.0),
+		50.0f);
+
+	// The dock area: mooring posts, the antenna mast and the ground stations.
+	AddShot(TEXT("07_course_dock"),
+		FVector(-55600.0, 17600.0, 900.0),
+		FVector(-53700.0, 14500.0, 150.0),
+		55.0f);
+
 	// Wide establishing shot from well offshore.
 	AddShot(TEXT("05_regatta_wide"),
 		FVector(-53000.0, -62000.0, 3000.0),

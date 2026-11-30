@@ -157,21 +157,71 @@ Two traps worth knowing:
   `BasicShapeMaterial`, whose shader is already compiled, tinted via its `Color`
   parameter.
 
-### 4.3 Course objects: assets ready, not placed yet
-`Scripts/fetch_course_assets.sh` downloads and converts the buoys, posts, the
-antenna and the ground-station parts (see section 10). They are **not** in the
-level yet: `build_world.py` only spawns the terrain parts. Next step is a
-placement table keyed on the poses in `vrx_gz/worlds/sydney_regatta.sdf`.
-Note that 5 of the 9 Fuel "models" carry no geometry of their own: the marker
-buoy colours and the black round buoy reuse another model's mesh and only differ
-in `model.sdf` diffuse colour, so place the shared mesh and tint it.
+### 4.3 FIXED: course objects placed at their Gazebo poses
 
-### 4.3b Weather: not implemented
-There is a single hard-wired atmosphere: sun angle, sky atmosphere, volumetric
-clouds, height fog and a grading volume, all set once in
-`Scripts/vrx_build_lib.py::make_sky`. There is no preset switching, no time of day,
-no rain, snow or cloud-coverage control, and nothing is driven from JSON yet. This
-is Stage 5 of `masterprompt.md`; nothing exists beyond the static sky.
+`Scripts/course_objects.py` imports the converted Fuel models and places 28 actors:
+6 buoys, 3 mooring posts, the antenna mast, and 18 ground-station parts (3 tents,
+6 tables, 9 chairs — the model is a composition of those three meshes).
+
+Poses are copied verbatim from `vrx_gz/worlds/sydney_regatta.sdf` (metres, radians,
+ENU) and converted to Unreal (centimetres, degrees). Verified against the log: buoys
+land at x = -52800 cm, y = 18600..19100 cm, z = 0 (the waterline, which is where the
+world puts them); posts at -53591.7 / -52749.0 / -54483.3 cm; the antenna at
+-53106.4, 14766.9 cm. A second build produces the same 28 actors, so the builder
+stays idempotent.
+
+Details worth keeping:
+- The four marker buoys share one mesh and differ only in the diffuse colour of
+  `model.sdf`; so do the two round buoys. They are tinted through
+  `MaterialInstanceConstant`s of the engine's `BasicShapeMaterial` (a material graph
+  authored in a `-nullrhi` commandlet renders black — see 4.2).
+- `foldable_chair` is authored at ten times life size and its `model.sdf` applies a
+  0.1 uniform scale, so the placement applies the same scale.
+- Only the buoys are centred on their origin (they float, so the pose is the
+  waterline). Everything else has its origin at the base and needs no vertical
+  offset; mesh bounds were measured rather than assumed.
+- The green tents are correct, not a bug: the source `tent` model really is a green
+  canopy (`assets_cache/fuel/tent/thumbnails/1.png`).
+
+### 4.3b Weather: presets work, precipitation does not
+
+`AVRXWeatherSystem` (`Source/VRXUE5/Weather/`) reads named presets from
+`Config/WeatherPresets.json` and applies them at runtime, so the weather changes
+without recompiling. Pick one with `-VRXWeather=<name>`; six presets ship: fair,
+sunset, overcast, storm, fog, night.
+
+Each preset drives the sun (elevation, azimuth, intensity, colour temperature), the
+sky light, a shadowless ambient fill light, the exponential height fog, the
+volumetric cloud coverage and storminess, and carries wind speed/direction plus the
+paired sea state for the vessel to read later.
+
+Two things are learned and worth keeping:
+
+- **A sky light built in a `-nullrhi` commandlet has a black cubemap.** Multiplying
+  it by any intensity still gives black, which is why the first overcast and night
+  attempts rendered pure black. `RecaptureSky()` is now called after the sun moves.
+- **Overcast lighting cannot come from the sky light alone.** With the sun occluded
+  and a dark cloud base, the captured sky cube is genuinely dark. Real overcast
+  illuminance comes from the bright cloud base overhead, so a preset can set
+  `fill_light_intensity`, a shadowless downward directional light standing in for
+  that dome. Clear-weather presets leave it at 0.
+
+**Not implemented: precipitation.** Rain and snow need Niagara systems with authored
+assets, which the project does not have. A `precipitation` field is accepted in JSON
+and logs a warning rather than being silently ignored.
+
+**Known limitation: a thick cloud deck renders dark.** The engine's
+`m_SimpleVolumetricCloud` is lit from above, so at high coverage the sky seen from
+the ground is a dark ceiling rather than the luminous grey of real overcast. Presets
+compensate with the albedo parameter (`cloud_albedo`, applied to `Cloud_AlbedoColor`)
+plus a strong ambient fill, which makes the geometry read correctly, but the sky is
+still darker than life. Fixing it properly means an authored cloud material with
+tuned cloud-type and multiple-scattering settings.
+
+**Presets were balanced by measurement, not by eye.** `Scripts/image_stats.py`
+reports mean luminance, clipped percentage and colour percentage for a screenshot.
+Current `01_water_horizon` figures: fair 65, sunset ~40, overcast 43, fog 16, storm
+14, night 7, all with 0% clipping. Use the tool when changing them.
 
 ### 4.4 Water colour: cannot be tuned yet
 The generated `M_VRX_OceanWater` has no observable effect — changing absorption by

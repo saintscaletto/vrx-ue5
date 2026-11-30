@@ -17,6 +17,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.append(SCRIPT_DIR)
 
+import course_objects  # noqa: E402
 import vrx_build_lib as vrx  # noqa: E402
 
 # Gazebo spherical coordinates of the VRX world (from vrx_gz/worlds/sydney_regatta.sdf).
@@ -208,6 +209,11 @@ def build():
     ocean, zone = vrx.make_ocean(actor_subsystem)
     vrx.make_sky(actor_subsystem)
     vrx.make_post_process(actor_subsystem)
+
+    # --- course ----------------------------------------------------------------
+    # Buoys, mooring posts, the antenna mast and the ground stations, at the poses
+    # of vrx_gz/worlds/sydney_regatta.sdf.
+    course_objects.place_course(actor_subsystem)
 
     # Player start: the session spawns here, which also makes it the default camera for
     # headless reference renders.
