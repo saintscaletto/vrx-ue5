@@ -6,6 +6,7 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "VRXWaterLibrary.generated.h"
 
+class AWaterZone;
 class UWaterWavesBase;
 class UWaterBodyComponent;
 
@@ -33,4 +34,15 @@ public:
 	/** Maximum wave height the current wave set can reach, in centimetres. */
 	UFUNCTION(BlueprintCallable, Category = "VRX|Water")
 	static float GetMaxWaveHeight(UWaterBodyComponent* WaterBodyComponent);
+
+	/**
+	 * Enable local-only tessellation on a water zone.
+	 *
+	 * The setting is not exposed to scripting, but it matters for a zone the size of a
+	 * venue: in local mode the water mesh and its info texture are generated for a sliding
+	 * window around the view, instead of sampling the entire zone at one fixed resolution.
+	 * Set through reflection so the private property can be reached.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "VRX|Water")
+	static bool SetLocalTessellation(AWaterZone* WaterZone, bool bEnabled, float ExtentCm);
 };

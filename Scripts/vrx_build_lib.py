@@ -208,6 +208,12 @@ def make_ocean(actor_subsystem, extent_cm=150000.0, sea_state=None, center=None)
     zone = spawn(actor_subsystem, unreal.WaterZone, location=center, label="VRX_WaterZone")
     zone.set_editor_property("zone_extent", unreal.Vector2D(extent_cm, extent_cm))
 
+    # Local-only tessellation generates the water mesh and its info texture for a sliding
+    # window around the view instead of the whole zone. Without it a zone this large is
+    # tessellated and its info texture sampled far too coarsely for wave detail to survive.
+    # The property is private to scripting, hence the C++ helper.
+    unreal.VRXWaterLibrary.set_local_tessellation(zone, True, 40000.0)
+
     ocean = spawn(actor_subsystem, unreal.WaterBodyOcean, location=center, label="VRX_Ocean")
     if ocean is None:
         error("could not spawn WaterBodyOcean")

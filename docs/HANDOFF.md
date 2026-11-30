@@ -81,15 +81,21 @@ This is now the main visual defect. What is verified:
 - The ocean is a `WaterBodyOcean` with the spline resized to 1.5 km and centred on
   the venue (`VENUE_CENTER` in `vrx_build_lib.py`); before that the venue had no
   water at all because the body sat at the world origin.
-Hypotheses already ruled out: custom water material (same result with
-`VRX_CUSTOM_WATER=0`), material parameters, zone size (tried 200 m, 1.5 km, 6 km,
-20 km), wave regeneration (`RecomputeWaves` called both in the builder and in
-`AVRXGameMode::StartPlay`), and reflection captures (added, no change).
-Most likely remaining cause: the water-info texture / tessellation resolution at
-the viewing distance, so near-field normals are not resolved. Worth checking
-`AWaterZone::RenderTargetResolution`, local-only tessellation
-(`bEnableLocalOnlyTessellation`), and comparing against a stock UE water sample
-level as a reference.
+Hypotheses ruled out, each tried and observed:
+- custom water material (identical result with `VRX_CUSTOM_WATER=0`);
+- material parameters (absorption, scattering, roughness, refraction);
+- zone size 200 m / 1.5 km / 6 km / 20 km, zone centred on the venue;
+- wave regeneration in the builder and again at `StartPlay`;
+- reflection captures;
+- local-only tessellation, enabled through `VRXWaterLibrary::SetLocalTessellation`
+  (private property, reached by reflection) with a 400 m window — no change.
+
+So it is not tessellation resolution either. The next thing worth doing is the one
+thing not yet done: **compare against a stock UE 5.5 water level** (create a blank
+level in the editor, drop a `WaterBodyOcean`, play) and diff the settings. That
+isolates "this project's configuration" from "this machine's Vulkan driver" in one
+step. Note that `UseNanite(VULKAN_SM5)` is false here, so a driver-side difference
+is plausible and the check may have to happen on the target machine.
 A `make_seabed()` exists but is deliberately not called: a flat opaque floor
 renders through the single-layer water and hides what ripple there is.
 
