@@ -131,31 +131,39 @@ Useful diagnostics that already exist:
 - `-VRXClearTest` fills the capture target with magenta to prove the export path.
 
 ### 4.2 FIXED: vegetation is procedural, imported trees are excluded
-The Gazebo venue draws trees as intersecting camera-facing quads with alpha
-cut-outs, which import as opaque cards. Per the PM's decision the ground is kept
-bare and the scene is vegetated from code instead.
 
-`AVRXVegetation` (`Source/VRXUE5/Vegetation/`) scatters conifers, broadleaf trees,
-scrub and rock across the venue with hierarchical instancing: ~3000 instances,
-five draw calls. Placement raycasts against the terrain, rejects points below the
-water line and on steep ground, and gives each instance a random yaw, scale and
-slight non-uniform squash. Species counts and size ranges are a table in
-`Scatter()`; the scatter rectangle is on the actor.
+The Gazebo venue draws trees as intersecting camera-facing quads with alpha cut-outs,
+which import as opaque cards. Per the PM's decision the ground is kept bare and the
+scene is vegetated from code instead.
 
-**These are engine primitives (cone, sphere, cylinder), so the result is stylised,
-not photoreal.** That is the honest limit of generating vegetation without art
-assets. What is finished is the system: placement, collision-based grounding,
-materials and instancing. Swapping in authored meshes means replacing the mesh
-paths in `CreateLayer()` and nothing else.
+`AVRXVegetation` (`Source/VRXUE5/Vegetation/`) scatters ~1900 trees and ~2400
+shrubs, grass tufts and rocks across the venue through hierarchical instancing — a
+handful of draw calls for the lot. Placement raycasts against the terrain, rejects
+points below the water line and on steep ground, and clusters species by slope.
+
+**A tree is composed, not primitive.** An early version was one sphere on a stick and
+looked like a toy. Now:
+- broadleaf = trunk + 6-8 overlapping canopy lobes at varied radius, angle and height,
+  so the crown has an irregular outline;
+- conifer = trunk + 3-4 stacked cones of decreasing radius;
+- shrub = 2-3 small lobes on the ground; grass = squat cones; rock = squashed spheres.
+
+Three foliage tints and two needle tints keep a forest from reading as one flat green.
+All sizes are written in centimetres and converted with `ToScale()`.
+
+**Still primitives.** The composition reads as trees at the distances the simulator is
+viewed from, but it is stylised, not photoreal. Swapping in authored meshes means
+changing the paths in `CreateLayer()` and the layout in `PlantBroadleaf` /
+`PlantConifer` — nothing else. That is the honest limit without art assets: no Fab or
+Quixel access from this machine, and Poly Haven does not respond.
 
 Two traps worth knowing:
 - HISM layers must be **Movable**. Instances added at runtime to a Static component
   never enter the Lumen scene and render pure black.
-- Materials authored as new graphs inside a `-nullrhi` commandlet also render
-  black, because there is no render device to compile against. Vegetation
-  materials are therefore `MaterialInstanceConstant`s of the engine's
-  `BasicShapeMaterial`, whose shader is already compiled, tinted via its `Color`
-  parameter.
+- Materials authored as new graphs inside a `-nullrhi` commandlet also render black,
+  because there is no render device to compile against. Vegetation materials are
+  therefore `MaterialInstanceConstant`s of the engine's `BasicShapeMaterial`, whose
+  shader is already compiled, tinted via its `Color` parameter.
 
 ### 4.3 FIXED: course objects placed at their Gazebo poses
 

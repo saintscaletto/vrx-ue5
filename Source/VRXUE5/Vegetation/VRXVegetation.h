@@ -7,50 +7,23 @@
 #include "VRXVegetation.generated.h"
 
 class UHierarchicalInstancedStaticMeshComponent;
-class UStaticMesh;
-class UMaterialInterface;
-
-/** One scattering band: how many of a species to place and how big they may get. */
-USTRUCT()
-struct FVRXVegetationSpecies
-{
-	GENERATED_BODY()
-
-	/** Instanced mesh component that receives this species' instances. */
-	UPROPERTY()
-	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> Component;
-
-	UPROPERTY()
-	int32 Count = 0;
-
-	UPROPERTY()
-	float MinScale = 0.8f;
-
-	UPROPERTY()
-	float MaxScale = 1.4f;
-
-	/** Minimum ground height above the water plane for this species to be planted. */
-	UPROPERTY()
-	float MinGroundZ = 50.0f;
-
-	/** Maximum terrain slope in degrees this species tolerates. */
-	UPROPERTY()
-	float MaxSlopeDegrees = 20.0f;
-};
 
 /**
  * Procedural vegetation for the Sydney Regatta scene.
  *
  * The Gazebo venue models its trees as intersecting camera-facing quads with alpha
- * cut-outs, which import into Unreal as opaque cards. Those are excluded, and the
- * scene is vegetated here instead, from real geometry: conifers, broadleaf trees and
- * low scrub, scattered with hierarchical instancing so thousands of instances cost a
- * handful of draw calls.
+ * cut-outs, which import into Unreal as opaque cards, so they are excluded and the
+ * scene is vegetated from code instead.
  *
- * Placement raycasts against the terrain, so nothing floats or sinks, and rejects
- * points that are too close to the water line or too steep. The meshes are engine
- * primitives for now -- real 3D, but placeholder-grade -- and the species table is
- * the seam where authored assets get swapped in later.
+ * A tree is not one primitive: it is a trunk plus several overlapping canopy lobes,
+ * and a conifer is a trunk plus stacked cones, so the silhouette reads as a tree
+ * rather than a sphere on a stick. Everything is drawn through hierarchical
+ * instancing (a handful of draw calls for thousands of parts) and placed by
+ * raycasting against the terrain, so nothing floats or sinks.
+ *
+ * The meshes are still engine primitives. The geometry is composed to look right from
+ * the distances the simulator is viewed at; swapping in authored models means changing
+ * the mesh paths in CreateLayer() and the layout in PlantBroadleaf/PlantConifer.
  */
 UCLASS()
 class VRXUE5_API AVRXVegetation : public AActor
@@ -71,11 +44,11 @@ public:
 	FVector2D ScatterCenter = FVector2D(-53000.0, 20000.0);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRX|Vegetation")
-	FVector2D ScatterExtent = FVector2D(60000.0, 60000.0);
+	FVector2D ScatterExtent = FVector2D(70000.0, 70000.0);
 
 	/** How many candidate points to test. Only points that pass the filters are planted. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRX|Vegetation")
-	int32 CandidateCount = 5000;
+	int32 CandidateCount = 9000;
 
 	/** Water plane height, in centimetres. Anything at or below it is left bare. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRX|Vegetation")
@@ -84,28 +57,47 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRX|Vegetation")
 	int32 RandomSeed = 20261130;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
-	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> ConiferComponent;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
-	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> BroadleafComponent;
-
+	/** Trunks: tapered cylinders. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
 	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> TrunkComponent;
 
+	/** Canopy lobes, three tints so a forest is not one flat green. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
-	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> ScrubComponent;
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> CanopyA;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> CanopyB;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> CanopyC;
+
+	/** Conifer cone layers, two tints. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> NeedleA;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> NeedleB;
+
+	/** Low ground cover. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> GrassComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VRX|Vegetation")
 	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> RockComponent;
 
 private:
-	UHierarchicalInstancedStaticMeshComponent* CreateLayer(
-		const TCHAR* Name, const TCHAR* MeshPath, float CollisionRadius);
+	UHierarchicalInstancedStaticMeshComponent* CreateLayer(const TCHAR* Name, const TCHAR* MeshPath);
+	UHierarchicalInstancedStaticMeshComponent* PickCanopy(FRandomStream& Random) const;
+	UHierarchicalInstancedStaticMeshComponent* PickNeedle(FRandomStream& Random) const;
 
-	void PlantSpecies(const FVRXVegetationSpecies& Species, const TArray<FVector>& GroundPoints,
-		FRandomStream& Random, bool bAddTrunk);
+	void PlantBroadleaf(const FVector& Base, FRandomStream& Random);
+	void PlantConifer(const FVector& Base, FRandomStream& Random);
+	void PlantShrub(const FVector& Base, FRandomStream& Random);
+	void PlantGrass(const FVector& Base, FRandomStream& Random);
+	void PlantRock(const FVector& Base, FRandomStream& Random);
 
-	/** Sample terrain height and slope with a downward trace. */
+	void AddPart(UHierarchicalInstancedStaticMeshComponent* Component, const FVector& Location,
+		const FVector& Scale, float Yaw);
+
 	bool SampleGround(const FVector2D& Point, FVector& OutLocation, float& OutSlopeDegrees) const;
 };

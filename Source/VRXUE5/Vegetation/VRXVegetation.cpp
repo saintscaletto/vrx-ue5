@@ -12,6 +12,18 @@ namespace
 	/** Terrain trace starts well above the highest point of the venue. */
 	constexpr float TraceStartZ = 200000.0f;
 	constexpr float TraceEndZ = -20000.0f;
+
+	/**
+	 * Engine primitives are 100 cm across at scale 1: the sphere is centred on its origin,
+	 * the cone and the cylinder are centred vertically with their ends at +/-50 cm. All
+	 * sizes below are written in centimetres and converted with this constant.
+	 */
+	constexpr float PrimitiveSize = 100.0f;
+
+	float ToScale(float Centimetres)
+	{
+		return Centimetres / PrimitiveSize;
+	}
 }
 
 AVRXVegetation::AVRXVegetation()
@@ -22,20 +34,24 @@ AVRXVegetation::AVRXVegetation()
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
 
-	ConiferComponent = CreateLayer(TEXT("Conifers"), TEXT("/Engine/BasicShapes/Cone.Cone"), 200.0f);
-	BroadleafComponent = CreateLayer(TEXT("Broadleaf"), TEXT("/Engine/BasicShapes/Sphere.Sphere"), 250.0f);
-	TrunkComponent = CreateLayer(TEXT("Trunks"), TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), 60.0f);
-	ScrubComponent = CreateLayer(TEXT("Scrub"), TEXT("/Engine/BasicShapes/Sphere.Sphere"), 120.0f);
-	RockComponent = CreateLayer(TEXT("Rocks"), TEXT("/Engine/BasicShapes/Sphere.Sphere"), 150.0f);
+	TrunkComponent = CreateLayer(TEXT("Trunks"), TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	CanopyA = CreateLayer(TEXT("CanopyA"), TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	CanopyB = CreateLayer(TEXT("CanopyB"), TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	CanopyC = CreateLayer(TEXT("CanopyC"), TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	NeedleA = CreateLayer(TEXT("NeedleA"), TEXT("/Engine/BasicShapes/Cone.Cone"));
+	NeedleB = CreateLayer(TEXT("NeedleB"), TEXT("/Engine/BasicShapes/Cone.Cone"));
+	GrassComponent = CreateLayer(TEXT("Grass"), TEXT("/Engine/BasicShapes/Cone.Cone"));
+	RockComponent = CreateLayer(TEXT("Rocks"), TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 }
 
 UHierarchicalInstancedStaticMeshComponent* AVRXVegetation::CreateLayer(
-	const TCHAR* Name, const TCHAR* MeshPath, float CollisionRadius)
+	const TCHAR* Name, const TCHAR* MeshPath)
 {
 	UHierarchicalInstancedStaticMeshComponent* Component =
 		CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(Name);
 
 	Component->SetupAttachment(GetRootComponent());
+
 	// Instances are added at runtime, and a Static component never gets its render state
 	// updated for them: they end up outside the Lumen scene and render pure black.
 	Component->SetMobility(EComponentMobility::Movable);
@@ -51,8 +67,8 @@ UHierarchicalInstancedStaticMeshComponent* AVRXVegetation::CreateLayer(
 		UE_LOG(LogVRX, Warning, TEXT("Vegetation: missing mesh %s"), MeshPath);
 	}
 
-	// Instances are scattered over a wide area, so the component must not cull them by
-	// its own bounds; per-instance culling is what keeps the cost sane.
+	// Instances are scattered over a wide area, so the component must not cull them by its
+	// own bounds; per-instance culling is what keeps the cost sane.
 	Component->SetCullDistances(0, 0);
 
 	return Component;
@@ -78,63 +94,163 @@ bool AVRXVegetation::SampleGround(const FVector2D& Point, FVector& OutLocation, 
 	return true;
 }
 
-void AVRXVegetation::PlantSpecies(const FVRXVegetationSpecies& Species, const TArray<FVector>& GroundPoints,
-	FRandomStream& Random, bool bAddTrunk)
+void AVRXVegetation::AddPart(UHierarchicalInstancedStaticMeshComponent* Component,
+	const FVector& Location, const FVector& Scale, float Yaw)
 {
-	if (Species.Component == nullptr || GroundPoints.Num() == 0)
+	if (Component == nullptr || Component->GetStaticMesh() == nullptr)
 	{
 		return;
 	}
 
-	int32 Planted = 0;
-	const int32 Quota = FMath::Min(Species.Count, GroundPoints.Num());
+	FTransform Transform;
+	Transform.SetLocation(Location);
+	Transform.SetRotation(FQuat(FRotator(0.0f, Yaw, 0.0f)));
+	Transform.SetScale3D(Scale);
+	Component->AddInstance(Transform, /*bWorldSpace*/ true);
+}
 
-	// GroundPoints is already shuffled, so taking the first N is an even spread.
-	for (int32 Index = 0; Index < Quota; ++Index)
+UHierarchicalInstancedStaticMeshComponent* AVRXVegetation::PickCanopy(FRandomStream& Random) const
+{
+	switch (Random.RandRange(0, 2))
 	{
-		const FVector& Base = GroundPoints[Index];
-		const float Scale = Random.FRandRange(Species.MinScale, Species.MaxScale);
-		const float Yaw = Random.FRandRange(0.0f, 360.0f);
-
-		// Sphere and cone primitives are 100 cm across, so half-height is 50 * scale.
-		const float HalfHeight = 50.0f * Scale;
-
-		FTransform Transform;
-		Transform.SetLocation(Base + FVector(0.0f, 0.0f, HalfHeight));
-		Transform.SetRotation(FQuat(FRotator(0.0f, Yaw, 0.0f)));
-		// Slight non-uniform scale keeps canopies from reading as identical spheres.
-		Transform.SetScale3D(FVector(Scale * Random.FRandRange(0.85f, 1.15f),
-			Scale * Random.FRandRange(0.85f, 1.15f), Scale));
-
-		Species.Component->AddInstance(Transform, /*bWorldSpace*/ true);
-		++Planted;
-
-		if (bAddTrunk && TrunkComponent != nullptr)
-		{
-			// A slim trunk under the canopy, so the tree reads as a tree rather than a blob.
-			const float TrunkScale = Scale * 1.6f;
-			FTransform TrunkTransform;
-			TrunkTransform.SetLocation(Base + FVector(0.0f, 0.0f, 50.0f * TrunkScale));
-			TrunkTransform.SetRotation(FQuat(FRotator(0.0f, Yaw, 0.0f)));
-			TrunkTransform.SetScale3D(FVector(0.18f * Scale, 0.18f * Scale, TrunkScale));
-			TrunkComponent->AddInstance(TrunkTransform, /*bWorldSpace*/ true);
-		}
+	case 0: return CanopyA;
+	case 1: return CanopyB;
+	default: return CanopyC;
 	}
+}
 
-	UE_LOG(LogVRX, Log, TEXT("Vegetation: planted %d instances"), Planted);
+UHierarchicalInstancedStaticMeshComponent* AVRXVegetation::PickNeedle(FRandomStream& Random) const
+{
+	return Random.RandRange(0, 1) == 0 ? NeedleA : NeedleB;
+}
+
+void AVRXVegetation::PlantBroadleaf(const FVector& Base, FRandomStream& Random)
+{
+	// A broadleaf tree: a trunk of height H and crown radius R, with the crown built from
+	// several overlapping lobes rather than one sphere, so it has an irregular outline.
+	const float H = Random.FRandRange(650.0f, 1300.0f);
+	const float R = Random.FRandRange(280.0f, 560.0f);
+	// A trunk thin enough to look like a stem makes the crown read as a floating ball; a
+	// realistic trunk is roughly 1/12 of the tree height at the base.
+	const float TrunkRadius = Random.FRandRange(28.0f, 48.0f);
+	const float Yaw = Random.FRandRange(0.0f, 360.0f);
+
+	AddPart(TrunkComponent, Base + FVector(0.0f, 0.0f, H * 0.5f),
+		FVector(ToScale(TrunkRadius * 2.0f), ToScale(TrunkRadius * 2.0f), ToScale(H)), Yaw);
+
+	UHierarchicalInstancedStaticMeshComponent* Canopy = PickCanopy(Random);
+
+	const int32 Lobes = Random.RandRange(6, 8);
+	for (int32 Index = 0; Index < Lobes; ++Index)
+	{
+		const float Angle = Yaw + (360.0f / Lobes) * Index + Random.FRandRange(-25.0f, 25.0f);
+		// Lobes overlap heavily: a crown is a mass, not a ring of separate balls.
+		const float RadialOffset = R * Random.FRandRange(0.10f, 0.38f);
+		const float LobeRadius = R * Random.FRandRange(0.38f, 0.58f);
+		// Keep the lowest lobes below the top of the trunk so the canopy sits on it.
+		const float Height = H * Random.FRandRange(0.70f, 0.95f) + LobeRadius * 0.30f;
+
+		const FVector Offset(
+			FMath::Cos(FMath::DegreesToRadians(Angle)) * RadialOffset,
+			FMath::Sin(FMath::DegreesToRadians(Angle)) * RadialOffset,
+			Height);
+
+		// Slightly flattened vertically: a crown is wider than it is tall.
+		AddPart(Canopy, Base + Offset,
+			FVector(ToScale(LobeRadius * 2.0f), ToScale(LobeRadius * 2.0f),
+				ToScale(LobeRadius * 1.7f)),
+			Random.FRandRange(0.0f, 360.0f));
+	}
+}
+
+void AVRXVegetation::PlantConifer(const FVector& Base, FRandomStream& Random)
+{
+	// A conifer: a straight trunk with three or four cone layers of decreasing radius.
+	const float H = Random.FRandRange(850.0f, 1700.0f);
+	const float R = Random.FRandRange(200.0f, 380.0f);
+	const float TrunkRadius = Random.FRandRange(22.0f, 40.0f);
+	const float Yaw = Random.FRandRange(0.0f, 360.0f);
+
+	AddPart(TrunkComponent, Base + FVector(0.0f, 0.0f, H * 0.5f),
+		FVector(ToScale(TrunkRadius * 2.0f), ToScale(TrunkRadius * 2.0f), ToScale(H)), Yaw);
+
+	UHierarchicalInstancedStaticMeshComponent* Needle = PickNeedle(Random);
+
+	const int32 Layers = Random.RandRange(3, 4);
+	const float LayerHeight = H * 0.42f;
+	for (int32 Index = 0; Index < Layers; ++Index)
+	{
+		const float T = static_cast<float>(Index) / static_cast<float>(FMath::Max(Layers - 1, 1));
+		const float LayerRadius = R * FMath::Lerp(1.0f, 0.42f, T);
+		// Cones sit on top of each other, each overlapping the one below.
+		const float LayerBase = H * FMath::Lerp(0.28f, 0.78f, T);
+
+		AddPart(Needle, Base + FVector(0.0f, 0.0f, LayerBase + LayerHeight * 0.5f),
+			FVector(ToScale(LayerRadius * 2.0f), ToScale(LayerRadius * 2.0f), ToScale(LayerHeight)),
+			Yaw + Random.FRandRange(-8.0f, 8.0f));
+	}
+}
+
+void AVRXVegetation::PlantShrub(const FVector& Base, FRandomStream& Random)
+{
+	// Low scrub: a cluster of two or three small lobes sitting on the ground.
+	const int32 Lobes = Random.RandRange(2, 3);
+	const float R = Random.FRandRange(60.0f, 170.0f);
+	const float Spread = R * 0.8f;
+
+	for (int32 Index = 0; Index < Lobes; ++Index)
+	{
+		const float Angle = Random.FRandRange(0.0f, 360.0f);
+		const float LobeRadius = R * Random.FRandRange(0.55f, 0.9f);
+
+		const FVector Offset(
+			FMath::Cos(FMath::DegreesToRadians(Angle)) * Spread * Random.FRandRange(0.0f, 1.0f),
+			FMath::Sin(FMath::DegreesToRadians(Angle)) * Spread * Random.FRandRange(0.0f, 1.0f),
+			LobeRadius * 0.75f);
+
+		AddPart(PickCanopy(Random), Base + Offset,
+			FVector(ToScale(LobeRadius * 2.0f), ToScale(LobeRadius * 2.0f), ToScale(LobeRadius * 1.5f)),
+			Random.FRandRange(0.0f, 360.0f));
+	}
+}
+
+void AVRXVegetation::PlantGrass(const FVector& Base, FRandomStream& Random)
+{
+	// Ground cover: a tuft is a squat cone. Wide and short reads as grass at a distance,
+	// which is all a 2.7 km venue needs.
+	const int32 Tufts = Random.RandRange(2, 4);
+	for (int32 Index = 0; Index < Tufts; ++Index)
+	{
+		const float Height = Random.FRandRange(18.0f, 45.0f);
+		const float Width = Random.FRandRange(60.0f, 130.0f);
+
+		const FVector Offset(Random.FRandRange(-120.0f, 120.0f), Random.FRandRange(-120.0f, 120.0f),
+			Height * 0.5f);
+
+		AddPart(GrassComponent, Base + Offset, FVector(ToScale(Width), ToScale(Width), ToScale(Height)),
+			Random.FRandRange(0.0f, 360.0f));
+	}
+}
+
+void AVRXVegetation::PlantRock(const FVector& Base, FRandomStream& Random)
+{
+	const float Radius = Random.FRandRange(40.0f, 190.0f);
+	AddPart(RockComponent, Base + FVector(0.0f, 0.0f, Radius * 0.45f),
+		FVector(ToScale(Radius * 2.0f), ToScale(Radius * 1.7f), ToScale(Radius * 1.2f)),
+		Random.FRandRange(0.0f, 360.0f));
 }
 
 void AVRXVegetation::Scatter()
 {
 	FRandomStream Random(RandomSeed);
 
-	TArray<FVector> ConiferPoints;
-	TArray<FVector> BroadleafPoints;
-	TArray<FVector> ScrubPoints;
-	TArray<FVector> RockPoints;
-
 	int32 Tested = 0;
 	int32 Traced = 0;
+	int32 Broadleaf = 0;
+	int32 Conifers = 0;
+	int32 Shrubs = 0;
+	int32 Grass = 0;
+	int32 Rocks = 0;
 
 	for (int32 Index = 0; Index < CandidateCount; ++Index)
 	{
@@ -159,76 +275,49 @@ void AVRXVegetation::Scatter()
 			continue;
 		}
 
+		// Trees need a little elevation and gentle ground; scrub and rock may creep closer
+		// to the water. Without this the shoreline grows trunks in the shallows.
+		const bool bInland = Location.Z > WaterLevelZ + 250.0f;
 		const float Roll = Random.FRand();
 
-		// Trees need a little elevation and gentle ground; scrub and rock may creep
-		// closer to the water. Without this the shoreline grows trunks in the shallows.
-		const bool bInland = Location.Z > WaterLevelZ + 250.0f;
-
-		if (bInland && Slope < 12.0f && Roll < 0.42f)
+		if (bInland && Slope < 12.0f && Roll < 0.36f)
 		{
-			ConiferPoints.Add(Location);
+			if (Random.FRand() < 0.55f)
+			{
+				PlantConifer(Location, Random);
+				++Conifers;
+			}
+			else
+			{
+				PlantBroadleaf(Location, Random);
+				++Broadleaf;
+			}
 		}
-		else if (bInland && Slope < 18.0f && Roll < 0.78f)
+		else if (bInland && Slope < 18.0f && Roll < 0.66f)
 		{
-			BroadleafPoints.Add(Location);
+			PlantBroadleaf(Location, Random);
+			++Broadleaf;
 		}
-		else if (Slope < 28.0f && Roll < 0.94f)
+		else if (Slope < 30.0f && Roll < 0.80f)
 		{
-			ScrubPoints.Add(Location);
+			PlantShrub(Location, Random);
+			++Shrubs;
+		}
+		else if (Roll < 0.96f)
+		{
+			PlantGrass(Location, Random);
+			++Grass;
 		}
 		else
 		{
-			RockPoints.Add(Location);
+			PlantRock(Location, Random);
+			++Rocks;
 		}
 	}
 
-	// Shuffle so each species gets an even spread over the whole area instead of
-	// clustering wherever the scatter loop happened to produce candidates.
-	auto Shuffle = [&Random](TArray<FVector>& Points)
-	{
-		for (int32 i = Points.Num() - 1; i > 0; --i)
-		{
-			Points.Swap(i, Random.RandRange(0, i));
-		}
-	};
-	Shuffle(ConiferPoints);
-	Shuffle(BroadleafPoints);
-	Shuffle(ScrubPoints);
-	Shuffle(RockPoints);
-
-	FVRXVegetationSpecies Conifers;
-	Conifers.Component = ConiferComponent;
-	Conifers.Count = FMath::Min(ConiferPoints.Num(), 520);
-	Conifers.MinScale = 4.0f;
-	Conifers.MaxScale = 13.0f;
-
-	FVRXVegetationSpecies Broadleaf;
-	Broadleaf.Component = BroadleafComponent;
-	Broadleaf.Count = FMath::Min(BroadleafPoints.Num(), 640);
-	Broadleaf.MinScale = 3.0f;
-	Broadleaf.MaxScale = 9.0f;
-
-	FVRXVegetationSpecies Scrub;
-	Scrub.Component = ScrubComponent;
-	Scrub.Count = FMath::Min(ScrubPoints.Num(), 950);
-	Scrub.MinScale = 0.7f;
-	Scrub.MaxScale = 2.2f;
-
-	FVRXVegetationSpecies Rocks;
-	Rocks.Component = RockComponent;
-	Rocks.Count = FMath::Min(RockPoints.Num(), 180);
-	Rocks.MinScale = 0.6f;
-	Rocks.MaxScale = 2.6f;
-
-	PlantSpecies(Conifers, ConiferPoints, Random, /*bAddTrunk*/ false);
-	PlantSpecies(Broadleaf, BroadleafPoints, Random, /*bAddTrunk*/ true);
-	PlantSpecies(Scrub, ScrubPoints, Random, /*bAddTrunk*/ false);
-	PlantSpecies(Rocks, RockPoints, Random, /*bAddTrunk*/ false);
-
 	UE_LOG(LogVRX, Log,
-		TEXT("Vegetation: %d candidates, %d hit the terrain, %d conifer / %d broadleaf / %d scrub / %d rock"),
-		Tested, Traced, ConiferPoints.Num(), BroadleafPoints.Num(), ScrubPoints.Num(), RockPoints.Num());
+		TEXT("Vegetation: %d candidates, %d on terrain -> %d conifer, %d broadleaf, %d shrub, %d grass, %d rock"),
+		Tested, Traced, Conifers, Broadleaf, Shrubs, Grass, Rocks);
 }
 
 void AVRXVegetation::BeginPlay()
@@ -236,7 +325,7 @@ void AVRXVegetation::BeginPlay()
 	Super::BeginPlay();
 
 	// Scatter on BeginPlay rather than in the constructor: line traces need a world.
-	if (ConiferComponent && ConiferComponent->GetInstanceCount() == 0)
+	if (TrunkComponent && TrunkComponent->GetInstanceCount() == 0)
 	{
 		Scatter();
 	}

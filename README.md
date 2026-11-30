@@ -22,8 +22,9 @@ Early foundation work. What is implemented and verified today:
   mast and 3 ground stations (28 actors total).
 - Unreal Water plugin ocean with spectral (JONSWAP / Pierson-Moskowitz) Gerstner waves,
   a coastal-water material instance, and manual EV100 camera exposure.
-- Procedural vegetation: ~3000 instanced conifers, broadleaf trees, scrub and rock,
-  grounded by raycast against the terrain. Engine primitives for now, so stylised.
+- Procedural vegetation: ~1900 trees (broadleaf crowns built from overlapping lobes,
+  conifers from stacked cones) plus ~2400 shrubs, grass tufts and rocks, all instanced
+  and grounded by raycast. Composed from engine primitives, so stylised.
 - Procedural sky: sun, atmosphere, volumetric clouds, height fog, post-process grading.
 - Named weather presets loaded from JSON: fair, sunset, overcast, storm, fog, night.
   Select with `-VRXWeather=<name>`. Precipitation is not implemented (no assets yet).
@@ -36,8 +37,10 @@ bridges and ArduPilot SITL. Precipitation is not implemented either, and the
 near-field water surface still renders too smooth; both are tracked in
 `docs/HANDOFF.md`.
 
-**Resuming work?** Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first: current state,
-known defects, the traps that cost time, and the recommended next steps.
+**Resuming work?** Read [`docs/STATUS.md`](docs/STATUS.md) (Russian summary: what is
+done, what is not, where work stopped) and then [`docs/HANDOFF.md`](docs/HANDOFF.md)
+(English: current state, known defects, the traps that cost time, next steps).
+Reference renders of the current scene are in [`docs/screenshots/`](docs/screenshots/).
 
 ## Requirements
 

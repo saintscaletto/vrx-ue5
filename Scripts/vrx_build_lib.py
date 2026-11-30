@@ -403,23 +403,29 @@ def make_post_process(actor_subsystem, exposure_bias=-2.0):
 # which is physically plausible for foliage but reads as black once tone-mapped.
 # Linear colours. Foliage is deliberately desaturated and mid-to-dark: the first pass used
 # a saturated green that read as plastic toy trees.
+# Linear colours. Three foliage tints and two needle tints keep a forest from reading as
+# one flat green; the values sit in the middle of the range that survives tone mapping
+# without turning plastic (the first pass was too saturated, the second too dark).
 VEG_MATERIALS = {
-    "bark": ("M_VRX_Bark", (0.115, 0.075, 0.045, 1.0), 0.90, False),
-    "leaf": ("M_VRX_Leaf", (0.075, 0.155, 0.055, 1.0), 0.75, True),
-    "scrub": ("M_VRX_Scrub", (0.105, 0.155, 0.065, 1.0), 0.80, True),
-    "rock": ("M_VRX_Rock", (0.230, 0.215, 0.195, 1.0), 0.92, False),
+    "bark":       ("M_VRX_Bark",    (0.130, 0.085, 0.050, 1.0), 0.90),
+    "leaf_a":     ("M_VRX_LeafA",   (0.062, 0.108, 0.050, 1.0), 0.78),
+    "leaf_b":     ("M_VRX_LeafB",   (0.078, 0.128, 0.058, 1.0), 0.78),
+    "leaf_c":     ("M_VRX_LeafC",   (0.050, 0.092, 0.043, 1.0), 0.80),
+    "needle_a":   ("M_VRX_NeedleA", (0.036, 0.078, 0.042, 1.0), 0.82),
+    "needle_b":   ("M_VRX_NeedleB", (0.046, 0.090, 0.048, 1.0), 0.82),
+    "grass":      ("M_VRX_Grass",   (0.115, 0.135, 0.065, 1.0), 0.84),
+    "rock":       ("M_VRX_Rock",    (0.230, 0.220, 0.200, 1.0), 0.92),
 }
 
 
-def make_flat_material(name, colour, roughness, two_sided):
+def make_flat_material(name, colour, roughness):
     """A tinted material instance for vegetation.
 
     Built as a MaterialInstanceConstant of the engine's BasicShapeMaterial rather than as
     a new material graph. A graph authored inside a -nullrhi commandlet has no render
     device to compile against, and it renders black at runtime; reusing an engine parent
     sidesteps shader compilation entirely and is exactly what a placeholder vegetation
-    material needs. two_sided is accepted for signature parity with real materials and is
-    not applicable to the shared parent.
+    material needs.
     """
     path = "{}/{}".format(WATER_MAT_DIR, name)
     parent = unreal.load_asset("/Engine/BasicShapes/BasicShapeMaterial")
@@ -455,8 +461,8 @@ def make_flat_material(name, colour, roughness, two_sided):
 
 def make_vegetation_materials():
     materials = {}
-    for key, (name, colour, roughness, two_sided) in VEG_MATERIALS.items():
-        materials[key] = make_flat_material(name, colour, roughness, two_sided)
+    for key, (name, colour, roughness) in VEG_MATERIALS.items():
+        materials[key] = make_flat_material(name, colour, roughness)
     log("vegetation materials ready: {}".format(len(materials)))
     return materials
 
@@ -478,8 +484,8 @@ def make_vegetation(actor_subsystem, materials):
         # Diagnostic: an engine material that is known to light correctly. If the
         # vegetation is still black with this, the problem is not our material.
         debug = unreal.load_asset(debug_path)
-        for component_name in ("ConiferComponent", "BroadleafComponent", "TrunkComponent",
-                               "ScrubComponent", "RockComponent"):
+        for component_name in ("TrunkComponent", "CanopyA", "CanopyB", "CanopyC",
+                               "NeedleA", "NeedleB", "GrassComponent", "RockComponent"):
             component = vegetation.get_editor_property(component_name)
             if component is not None:
                 for index in range(component.get_num_materials()):
@@ -488,10 +494,13 @@ def make_vegetation(actor_subsystem, materials):
         return vegetation
 
     for component_name, material_key in (
-        ("ConiferComponent", "leaf"),
-        ("BroadleafComponent", "leaf"),
         ("TrunkComponent", "bark"),
-        ("ScrubComponent", "scrub"),
+        ("CanopyA", "leaf_a"),
+        ("CanopyB", "leaf_b"),
+        ("CanopyC", "leaf_c"),
+        ("NeedleA", "needle_a"),
+        ("NeedleB", "needle_b"),
+        ("GrassComponent", "grass"),
         ("RockComponent", "rock"),
     ):
         component = vegetation.get_editor_property(component_name)
