@@ -144,35 +144,37 @@ void AVRXShotRunner::BuildShotList()
 		Shot.FieldOfView = Fov;
 	};
 
-	// Hero shot: low over the water, looking across the course.
+	// With the venue vegetated, the cameras stand off the shore over open water and
+	// look back at it: that framing shows the water surface, the shoreline and the
+	// canopy in one image, which is what a maritime simulation camera should show.
 	AddShot(TEXT("01_water_horizon"),
-		FVector(-53000.0, 26000.0, 600.0),
-		FVector(-56000.0, 70000.0, 200.0),
-		55.0f);
+		FVector(-53000.0, -42000.0, 900.0),
+		FVector(-53000.0, -2000.0, 300.0),
+		50.0f);
 
-	// Towards the sun, to show the specular path and wave shading.
+	// Low over the water towards the sun, to show the specular path and wave shading.
 	AddShot(TEXT("02_water_sun"),
-		FVector(-53000.0, 26000.0, 700.0),
-		FVector(-15000.0, 55000.0, 400.0),
-		60.0f);
+		FVector(-53000.0, -42000.0, 500.0),
+		FVector(-15000.0, -12000.0, 200.0),
+		58.0f);
 
-	// Aerial overview of the venue and the water.
+	// Aerial overview: the venue, its vegetation and the water it sits in.
 	AddShot(TEXT("03_venue_aerial"),
-		FVector(-60000.0, -18000.0, 5500.0),
-		FVector(-52000.0, 30000.0, 0.0),
+		FVector(-53000.0, 2000.0, 11000.0),
+		FVector(-53000.0, 26000.0, 0.0),
 		55.0f);
 
 	// Close to the surface, to show wave shape and detail.
 	AddShot(TEXT("04_water_closeup"),
-		FVector(-52000.0, 30000.0, 220.0),
-		FVector(-49500.0, 39000.0, 60.0),
+		FVector(-53000.0, -30000.0, 220.0),
+		FVector(-50000.0, -8000.0, 80.0),
 		65.0f);
 
-	// Wide establishing shot: land, shore and open water together.
+	// Wide establishing shot from well offshore.
 	AddShot(TEXT("05_regatta_wide"),
-		FVector(-70000.0, 40000.0, 3500.0),
-		FVector(-45000.0, -8000.0, 0.0),
-		60.0f);
+		FVector(-53000.0, -62000.0, 3000.0),
+		FVector(-50000.0, 5000.0, 0.0),
+		55.0f);
 }
 
 void AVRXShotRunner::ApplyExposure(float EV100)
