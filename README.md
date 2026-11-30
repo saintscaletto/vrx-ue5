@@ -25,8 +25,10 @@ Early foundation work. What is implemented and verified today:
 - Headless screenshot pipeline used to review the scene.
 
 Not implemented yet: the WAM-V, Fossen 6-DOF dynamics, the sensors, rclUE/ROS 2
-bridges, ArduPilot SITL, and weather controls. See `masterprompt.md` section 12.7
-for the honest list of known issues.
+bridges, ArduPilot SITL, and weather controls.
+
+**Resuming work?** Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first: current state,
+known defects, the traps that cost time, and the recommended next steps.
 
 ## Requirements
 
@@ -153,6 +155,10 @@ WGS84 <-> Unreal conversions without the precision loss of a round planet.
 **Scene as code.** The level is a build artefact. Nothing is placed by hand, so
 the scene can be rebuilt after an engine upgrade, or extended with the WAM-V and
 the competition objects, without archaeology.
+
+**Trees are omitted.** The Gazebo venue models trees as camera-facing quads with
+alpha cut-outs, which import as opaque cards. They are excluded via `SKIP_PARTS`
+in `Scripts/build_world.py` and will be redone separately.
 
 ## Licence
 

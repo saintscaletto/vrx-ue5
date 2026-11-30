@@ -144,17 +144,24 @@ def make_sky(actor_subsystem, sun_pitch=-32.0, sun_yaw=125.0, sun_intensity=10.0
     return sun, atmosphere, sky_light, clouds, fog
 
 
-def make_post_process(actor_subsystem):
-    """Unbound post process volume for grading.
+def make_post_process(actor_subsystem, exposure_bias=-2.0):
+    """Unbound post process volume: exposure and grading.
 
-    Exposure is intentionally left to the project setting (fixed, non-adaptive): the
-    simulator has to render the same image on every run, and auto exposure would drift
-    with whatever happens to be in frame.
+    Exposure is fixed rather than adaptive: the simulator has to render the same image
+    on every run, and auto exposure would drift with whatever happens to be in frame.
+    The bias is a 2^x multiplier on the fixed exposure -- a daylight scene needs a
+    negative value because the project renders with exposure compensation at zero.
     """
     volume = spawn(actor_subsystem, unreal.PostProcessVolume, label="VRX_PostProcess")
     volume.set_editor_property("unbound", True)
     settings = volume.get_editor_property("settings")
 
+    # Keep the adaptation range tight around a daylight scene: without a floor the ocean
+    # is bright enough that a wide range overrides the intended look entirely.
+    settings.set_editor_property("override_auto_exposure_min_brightness", True)
+    settings.set_editor_property("auto_exposure_min_brightness", -1.0)
+    settings.set_editor_property("override_auto_exposure_max_brightness", True)
+    settings.set_editor_property("auto_exposure_max_brightness", 1.5)
 
     settings.set_editor_property("override_bloom_intensity", True)
     settings.set_editor_property("bloom_intensity", 0.45)

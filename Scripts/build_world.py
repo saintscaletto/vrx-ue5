@@ -55,6 +55,9 @@ def import_sydney_mesh():
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             asset = unreal.EditorAssetLibrary.load_asset(path)
             if isinstance(asset, unreal.StaticMesh):
+                if str(asset.get_name()) in SKIP_PARTS:
+                    vrx.log("skipping part {}".format(asset.get_name()))
+                    continue
                 meshes.append((path, asset))
     return meshes
 
@@ -77,6 +80,14 @@ TEXTURE_MAP = {
 }
 
 TEXTURE_DIR = "/Game/VRX/Textures"
+
+# Parts of the source model that are not placed in the scene.
+#
+# The Gazebo venue draws its trees as intersecting camera-facing quads with alpha
+# cut-outs. Imported through glTF they become opaque cards with black leaves, and
+# fixing that properly means rebuilding foliage from scratch. The trees are being
+# redone separately, so the imported ones are left out of the scene until then.
+SKIP_PARTS = {"TreeDiffuse1", "Tree1"}
 
 
 def import_textures():
