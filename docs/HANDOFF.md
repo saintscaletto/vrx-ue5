@@ -95,14 +95,26 @@ On the real level the surface is flat, and none of these change it:
   property, reached by reflection) with a 400 m window;
 - reflection capture, sky light, exposure.
 
-The one structural difference left is that the reference level was built by
-spawning actors into an **empty** level, while `L_SydneyRegatta` is created by
-`build_world.py` which spawns the ocean into a level that already holds terrain,
-then mutates it. The recommended next step is therefore a bisect: start from the
-reference level and add, one at a time, the terrain, the spline resize, the zone
-centring and the material override, re-capturing after each. That will identify
-the step that kills the waves, and it is a bounded experiment rather than another
-round of hypothesis roulette.
+A bisect was then run: three throwaway levels built from the same skeleton as the
+working reference (sun, sky, zone + ocean at the venue centre), progressively
+adding (1) a 1.5 km zone extent, (2) a 1.5 km ocean spline, (3) the terrain mesh.
+Result: **none of them render water near the camera.** In all three, at most a thin
+strip of water appears at the horizon and everything nearer is void, while the
+reference level with a 5 km zone and a 5 km ocean renders waves across the whole
+frame including close to the camera.
+
+So the trigger is not the terrain, the material, the wave generator or the zone
+centring — it is the water mesh itself not being generated for the near field at
+these settings. That is a different class of problem: it needs to be debugged with
+the editor open (visualise the water mesh, check the quadtree LOD and the zone
+bounds interactively), not by more blind headless captures.
+
+Concrete next step: open the reference level and `L_Bisect`-style levels side by
+side in the editor, enable `r.Water.Debug` style visualisations, and compare what
+the water mesh quadtree is actually covering. Also worth testing whether
+`AWaterZone::RenderTargetResolution` and the zone's `ZoneExtent` need to agree with
+the ocean spline extent — a mismatch there would leave the near field without
+coverage.
 
 Useful diagnostics that already exist:
 - `-VRXWaterParams` logs the water material parameters, wave count and max height;
